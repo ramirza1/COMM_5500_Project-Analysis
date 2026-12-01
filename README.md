@@ -38,8 +38,8 @@ Activate it each session with `C:\Users\rmirza\venvs\comm5500\Scripts\Activate.p
 Topic modelling needs extra, large packages (PyTorch): install them only if that stage is used,
 with `pip install torch` (CPU build) and then `pip install -r requirements-topics.txt`.
 
-VS Code: open the repo folder, then Ctrl+Shift+P > **Python: Select Interpreter** > **Enter interpreter path**
-> `C:\Users\rmirza\venvs\comm5500\Scripts\python.exe`. VS Code remembers it for this folder and
+VS Code: open the repo folder, then Ctrl+Shift+P > **Python: Select Interpreter** > **Enter interpreter path**,
+then `C:\Users\rmirza\venvs\comm5500\Scripts\python.exe`. VS Code remembers it for this folder and
 activates the venv in new terminals and notebooks.
 
 R scripts: open `COMM_5500_Project-Analysis.Rproj` in RStudio (or the repo folder in VS Code).
