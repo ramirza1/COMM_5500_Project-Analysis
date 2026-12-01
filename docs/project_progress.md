@@ -1,0 +1,243 @@
+# Project progress to 1 December 2026
+
+COMM 5500 Introduction to Computational Social Science Research: final paper.
+
+This document records where the project stood when work moved into this repository: the research question, the
+data, the key decisions, the scripts that already exist, and how Claude (Anthropic's AI assistant) was used to
+build them. It is written to be shared with the instructor alongside the code and the chat log of the work
+done from 1 December onwards.
+
+Sources for this summary: the commit histories of
+[`reddit-data-pipeline`](https://github.com/ramirza1/reddit-data-pipeline) and
+[`reddit-ai-politicization`](https://github.com/ramirza1/reddit-ai-politicization), their READMEs and docs, and the
+project notes and conversations listed in [section 8](#8-how-ai-was-used-up-to-1-december). Where a conversation
+summary and the commit history disagree, the commit history is the record.
+
+---
+
+## 1. Research question and design
+
+**RQ:** What topics are discussed on Reddit in relation to AI, and how do they vary over time and across
+communities?
+
+The paper is carved out of a larger project on AI discourse on Reddit (how discussion of AI spreads across
+communities and whether it becomes politicized). For this class, the paper uses three distinct text-analysis
+methods on the same filtered dataset, with descriptive statistics as context:
+
+| | Method | Status at 1 Dec |
+|---|---|---|
+| Context | **Descriptive statistics:** volumes, AI share of discussion by community type and over time | Done (150-subreddit run, 24 Nov). Not counted as one of the three analyses |
+| Analysis 1 | **Dictionary-based:** each AI match is classified by the kind of keyword it used, and by which of 15 issues it also mentions | Done; to be rerun and validated here |
+| Analysis 2 | **Embedding-based topic model** (BERTopic architecture: sentence embeddings, UMAP, k-means, c-TF-IDF labels), with **LDA** as a robustness check | First pass done (20 Nov); LDA not written |
+| Analysis 3 | **TopicGPT** (Pham et al. 2023) to refine and label the topic categories, checked against a hand-coded sample | Not started |
+
+The sequence moves from a researcher-defined vocabulary (analysis 1), to topics discovered from the texts
+(analysis 2), to LLM-generated topic labels checked by hand (analysis 3). Each step tests the one before: topics
+that appear only where the dictionary finds no issue show what the dictionary misses.
+
+**Starting point.** This paper takes the **filtered AI dataset** as given. The keyword filter that defines it was
+validated by precision and recall checks (section 5). Work here starts from the filter's outputs: the AI working
+set of matched texts and the count tables.
+
+---
+
+## 2. Data
+
+### Sources
+- **Watchful1's per-subreddit torrent** (Academic Torrents, 2005-06 to 2025-12): full history for each planned
+  subreddit, downloaded selectively with qBittorrent.
+- **Arctic Shift monthly whole-Reddit dumps** (2026-01 to 2026-10): each study subreddit cut out of the monthly
+  files.
+- **Arctic Shift API**: pilot and fallback only (r/changemyview 2026, a few subreddits missing from the torrent).
+
+Citations: Watchful1 (2026), *Subreddit comments/submissions 2005-06 to 2025-12* [Data set], Academic Torrents;
+RaiderBDev (2026), *Reddit comments/submissions 2026-MM* [Data set], Academic Torrents; Arctic Shift,
+https://github.com/ArthurHeitmann/arctic_shift.
+
+### Pipeline (`reddit-data-pipeline`)
+Raw `.zst` files sit untouched on an 8 TB external drive (`E:\RedditArchive`). Each subreddit is converted to
+Parquet (`derived/<subreddit>/<kind>/year=YYYY/`), with no double counting between the torrent, the monthly
+extracts and the API. Every download is checked for completeness, readability and gaps, and comment counts are
+compared with Reddit's own `num_comments` per thread. Every run is logged in `docs/action_log.md`. No Reddit data
+goes to GitHub.
+
+### Study window and subreddits
+- **Window:** November 2021 to October 2026. November 2021 to November 2022 is the baseline year before ChatGPT's
+  release (30 Nov 2022). November 2026 (the midterms) is due in mid-December.
+- **150 subreddits** in the latest run (24 Nov), in 11 categories: AI communities (42), State and local (58: one
+  per state and DC, plus 7 city and regional ones), Work and creative (17), Environment (9), Tech (6), Politics:
+  general (4), partisan (5), ideological (5), Cross-partisan Q&A (3), Mental health (1), and r/AskReddit as a
+  general comparator. Selection rules, with the subreddits considered and left out, are in
+  `reddit-ai-politicization/docs/subreddit_selection.md`.
+- **Volume:** 25.9M posts and 558.5M comments; **1.84M AI-matched posts and 12.59M AI-matched comments**.
+- The AI working set (the text of every AI-matched or data-centre post and comment, about 12M at the 62-subreddit
+  stage and larger now) lives on the laptop outside OneDrive, with no usernames.
+
+---
+
+## 3. Key decisions so far
+
+| Date | Decision | Why |
+|---|---|---|
+| 3 Nov | Keep full raw archives on an external drive; Parquet for analysis; nothing but code on GitHub | Reddit's API closes to the public in early 2027 and Arctic Shift may stop updating; data terms forbid redistribution |
+| 16 Nov | Window Nov 2021 to Oct 2026, with a one-year pre-ChatGPT baseline | A before-and-after comparison around ChatGPT's release |
+| 16 Nov | Flag AI at two levels: **thread** (a post that matches makes its thread an AI thread) and **comment** (comments whose own text matches, including in non-AI threads) | Comment-level matches in non-AI threads capture AI coming up inside other conversations |
+| 16-17 Nov | Keyword dictionary built from Koskie, Miller and Hall (2026) and Pessianzadeh et al. (2026), plus terms found in recall checks. Rules: *counts alone*; *needs context word* for ambiguous names (Claude, Gemini, Grok...: only with model, chatbot, prompt, assistant, generat-, hallucinat-, image); *separate measure* for data centres | Ambiguous product names would otherwise match people, star signs and so on; data centres are often discussed without AI |
+| 17 Nov | Lower-case "ai" counts (word boundaries); added clanker, prompter, agentic, A.I., AI compounds (antiai, aibros); slop needs a context word; people's names (Musk, Zuckerberg, Nadella, Huang, Kurzweil) and "automation" left out as triggers | Results of the three hand-coded precision and recall rounds |
+| 16 Nov | Moderator-removed content kept and flagged; author-deleted text dropped (rows kept with text blanked) | Honours deletions per Reddit's data terms while keeping reply trees and counts intact |
+| 18 Nov | Each AI match gets one **primary keyword kind**, the most specific it matched (company/person > model/product > harm/issue > slang > technique > general) | Gives an additive breakdown that sums to the AI totals |
+| 18 Nov | Issue list v2 then v2.1: 20 broad terms tightened; bare "Replika" dropped | Hand check of the first issue sample showed broad terms catching general tech talk |
+| 19 Nov | Embedding-based topic model as the main model, LDA/STM as robustness, TopicGPT later | Reddit comments are short, which suits embeddings and hurts bag-of-words models (methods note) |
+| 19 Nov | Topic model reads only the **discovery half** of texts (fixed hash of each id) | Keeps the other half untouched for later measurement (discover-then-measure, Egami et al. 2022) |
+| 19 Nov | k-means rather than HDBSCAN; k capped at 15; outputs for two candidate k | Every text gets a topic and shares add to 100; 25 topics (the scores' preference) were too fine to read and name |
+| 19 Nov | Local embedding model (`all-mpnet-base-v2`; MiniLM to iterate); no OpenAI embeddings | Texts stay on the laptop; free and reproducible |
+| 23 Nov | Subreddit list expanded to 151 with written rules per category; all 50 states and DC rather than data-centre states | Choosing states by data-centre talk selects on the outcome |
+| 24 Nov | Filter v2: AutoModerator and accounts ending in "bot" left out of every count; repeated templates removed (`01b`) | AutoModerator replies inflated AI counts (e.g. r/ChatGPT) |
+| 24 Nov | `series_start` for subreddits whose names predate the AI product: r/Bard (Feb 2023), r/grok (Nov 2023), r/accelerate (Jun 2024), r/AIBubble (Nov 2025) | Earlier activity in those subreddits is about something else |
+| 24 Nov | r/mentalhealth kept in the data but left out of figures | Its rules ban AI talk, so its near-zero AI share reflects moderation |
+| 24 Nov | Class paper: three analyses (keywords, embedding topics + LDA, TopicGPT); descriptives as context | Advisor feedback: a descriptive topic paper; one method family per analysis |
+| 1 Dec | New repo for this paper. Whether each script is copied (with a provenance note) or rewritten is **decided per script** as it is brought over | Keeps this repo to what the paper needs |
+| 1 Dec | **TopicGPT runs on a local open model**, chosen by trying a few candidates on a small sample; texts pseudonymized (no usernames, u/ mentions replaced) | Keeps Reddit text on the laptop, as the data plan requires; the ethics of LLMs on social media text to be raised with the instructor |
+| 1 Dec | **LDA in R** for the robustness check, adapting the approach from the class assignments | Familiar from the course; LDA rather than STM |
+| 1 Dec | Precision and recall on the 89 subreddits added on 23 Nov to be done as part of this paper's validation | The original hand check covered the first 62 |
+
+---
+
+## 4. Existing scripts
+
+### `reddit-data-pipeline` (data collection; not migrated, cited as the data source)
+
+| Script | Does |
+|---|---|
+| `00_setup_folders.py` | Creates the drive layout |
+| `01_torrent_file_sizes.py` | Sizes of the planned subreddits inside a `.torrent` |
+| `02_download_arcticshift_api.py` | Month-by-month API download, resumable, rate-limit aware |
+| `03_extract_monthly_dumps.py` | Cuts planned subreddits out of whole-Reddit monthly dumps |
+| `04_check_data.py` | Rows per month by source, gaps, deletions, thread coverage |
+| `05_convert_to_parquet.py` | One Parquet dataset per subreddit and kind, no double counting |
+| `06_build_manifest.py` | Every raw file with size and SHA-256 |
+| `07_inventory_raw.py` | Torrent downloads complete, readable, in the plan |
+| `08_check_thread_counts.py` | Archived comments vs Reddit's `num_comments` (collection check) |
+| `09_check_removed_comments.py` | Readability of removed comments by year |
+| `10_status.py` | Read-only status of every stage and free space |
+| `11_subreddit_metadata.py` | Subscribers, creation date and counts per planned subreddit |
+| `12_check_new_subreddits.py` | Checks new subreddits' files and 2026 extracts before Parquet |
+
+### `reddit-ai-politicization` (analysis; candidates for this repo)
+
+| Script | Does | Role in this paper | Runs on |
+|---|---|---|---|
+| `common.py` | Shared helpers: paths, subreddit and keyword lists, regex matching, bot detection | Needed by any script brought over | - |
+| `01_ai_filter.py` | AI flags for every post and comment (thread and comment level; data centres separate; bots out); monthly counts; precision and recall samples | **Defines the dataset.** Not rerun here; its outputs are the starting point | Drive, hours |
+| `01b_bot_texts.py` | Finds bot and template texts among AI matches; adjusted counts | Dataset cleaning (already applied) | Laptop, minutes |
+| `05_ai_texts.py` | The AI working set: text of every matched post and comment, no usernames | **Input to analyses 1-3** (already built) | Drive once |
+| `04_term_counts.py` | Counts per keyword and keyword kind, per subreddit-month; primary kind per AI match | **Analysis 1** (keyword kinds) | Laptop, minutes |
+| `06_issue_counts.py` | Which of 15 issues each AI match also mentions; hand-check sample | **Analysis 1** (issues) | Laptop, minutes |
+| `07_figures.R` | 39 memo figures (F1-F9) from the count tables | **Descriptives**: a subset only | Laptop, seconds |
+| `09_topics.py` | Embedding topic discovery: k sweep, labels, examples, shares, word clouds, draft codebook, HDBSCAN check | **Analysis 2** | Laptop, CPU, hours |
+| `09b_preview_wordclouds.py` | Quick word-cloud preview from a finished run | Analysis 2 helper | Laptop, seconds |
+| `tests/run_tests.py` | Tests on small fake data | Adapted for whatever is brought over | - |
+
+Config: `keywords.csv` (74 terms, 68 included; kinds: general, technique, model/product, company/person,
+harm/issue, slang, infrastructure), `issues.csv` (15 issues, 76 regex terms, v2.1), `subreddits.csv` (181
+considered, 151 included). Methods notes: `docs/methods_topic_model.md`, `docs/data_plan.md`,
+`docs/subreddit_selection.md`.
+
+---
+
+## 5. Validation done so far
+
+| Step | Check | Result |
+|---|---|---|
+| Data collection | Comment counts vs Reddit's own `num_comments` (r/changemyview pilot); gap and completeness checks; inventory of every torrent file and 2026 extract | Pilot coverage 1.02-1.04 archived comments per reported comment (2023-26), i.e. complete; known gaps in section 7 |
+| Keyword filter | Three hand-coded rounds (17 Nov): precision samples of matches by category, plus strata for new terms and lower-case "ai"; recall samples of unmatched posts in AI communities | About 97% precision (30/31 in round 1); recall gaps fixed by adding terms and rules (section 3) |
+| Bot removal | Flagged bot and template texts read by hand (`bot_templates.csv`); counts before and after | About 790k bot or template AI texts at the 62-subreddit stage (588k in r/ChatGPT); AI counts move 3% or less under filter v2 |
+| Issue lists | Hand-coded sample of 15 texts per issue; broad terms tightened (v1 → v2 → v2.1) | Directions unchanged; levels fell 1-5 points for jobs, data centres and economy. Coding of the v2.1 sample in progress |
+| Topic model | Examples read per topic; k sweep with silhouette, NPMI coherence, diversity and seed stability | First pass labelled for the 20 Nov advisor deck. Intrusion tests, LDA and seed and model checks not yet done |
+
+---
+
+## 6. Plan for this repository
+
+Script migration happens **one script at a time, on the user's lead**, each with a sense check before it is
+used. Likely order:
+
+1. **Descriptives:** the subset of `07_figures.R` figures the paper needs (to choose).
+2. **Analysis 1:** `04_term_counts.py` and `06_issue_counts.py`, then a full check of the keyword-to-kind and
+   issue-to-term mappings: is each term in the right kind and issue, and what does a hand-coded sample say about
+   each issue's precision?
+3. **Analysis 2:** `09_topics.py` (topics by year, which subsets of subreddits), then an **LDA robustness check**
+   (new, in R) on the same samples, compared topic by topic. Intrusion tests if time allows; otherwise listed as an
+   extension.
+4. **Analysis 3:** **TopicGPT** (new, local open model): generation and refinement on a stratified sample of 1,000-2,000 texts,
+   then assignment on a hand-coded validation sample, with prompts refined against the hand codes.
+
+### Open questions
+- **Which local model for TopicGPT.** Try a few open models on a small sample before choosing (decided 1 Dec to
+  run locally).
+- **Sample sizes in `09_topics.py`.** The methods note says up to 5,000 texts per subreddit-period cell
+  (per-subreddit models) and 1,500 (pooled); the script's defaults are 2,000 and 1,000. Settle when the script is
+  brought over.
+- **Which subreddits to model.** The first pass used 12 study subreddits from the 62-subreddit data. Candidates
+  now: the same 12 (comparable with the deck), a partisan model (r/Conservative, r/Republican, r/democrats), or
+  a wider set from the 150.
+
+---
+
+## 7. Known data issues
+
+- **r/AntiConsumption** (largest Environment subreddit) has posts but no comments in Aug-Dec 2023, Sep-Dec 2025 and
+  Jul-Oct 2026, which causes a dip in Environment's series. Single zero-comment months: r/AIJobs, r/HuggingFace,
+  r/MistralAI, r/accelerate, r/aislop. r/ChatGPTCoding has a gap in Jul 2026.
+- **Collector change** from Pushshift to Arctic Shift in 2023, with a visible break around June 2023.
+- **Small subreddits** (r/progressive, r/ExtinctionRebellion, r/Liberal, r/NeutralPolitics and others) are too small
+  for monthly shares.
+- **Selection:** the AI subreddits were chosen in 2025-26, partly because they are large now, and several did not
+  exist before late 2022. Growth of AI communities as a category is partly built in.
+- **Shrinking denominators:** political and debate subreddits lost 21-75% of their volume between Sep 2025 and
+  Sep 2026, so counts are reported alongside shares.
+- **Lower-case "ai"** adds a few false matches (typos for "I", Ai Weiwei).
+
+---
+
+## 8. How AI was used up to 1 December
+
+The work was built over many conversations with Claude (claude.ai and Claude Code) between 3 and 24 November,
+most of them in one long conversation ("Reddit data pipeline setup") that was compacted several times and also
+covers parts of the larger project not used in this paper. The index below covers the parts relevant to this
+paper and is checked against the two repositories' commit histories.
+
+**Division of labour.** Claude drafted most of the code (pipeline scripts, the keyword filter, bot removal, keyword
+and issue counts, figures, topic model) and the methods and planning notes, from the user's specifications.
+The user designed the study and the data plan, chose the subreddits and the window, ran every script on the
+real data, hand-coded the precision, recall and issue samples, iterated on the keyword dictionary and issue
+lists, checked outputs against the data, wrote the memo and slides, and made the analytic decisions in section 3.
+Claude had no access to the data on the drive: it worked from the outputs, counts and samples the user shared.
+
+| Date | Conversation | What was produced | Who did what |
+|---|---|---|---|
+| 3-4 Nov | Reddit data pipeline setup | `reddit-data-pipeline`: scripts 00-08, data plan, r/changemyview pilot | Claude drafted scripts and plan; user downloaded the data (qBittorrent, API), ran the checks, chose sources |
+| 8-15 Nov | Reddit data pipeline setup | Drive setup, recovery of downloads after a qBittorrent fault, scripts 09-10, overnight extraction and Parquet runs | Claude fixed and extended scripts; user ran and logged every step |
+| 16 Nov | Reddit data pipeline setup | `reddit-ai-politicization`: data plan; draft subreddit and keyword lists | Claude drafted lists from Pessianzadeh et al. and Koskie et al.; user reviewed and edited them |
+| 17 Nov | Reddit data pipeline setup | `01_ai_filter.py`; three dictionary iterations | Claude wrote the filter and revisions; user hand-coded three rounds of precision and recall samples and decided term changes |
+| 18 Nov | Reddit data pipeline setup | `04_term_counts.py`, `05_ai_texts.py`, `06_issue_counts.py`; issue list v1 to v2.1; first findings | Claude drafted scripts and issue lists; user checked samples and wrote the initial memo |
+| 19 Nov | Reddit data pipeline setup; Topic modeling methods comparison | `01b_bot_texts.py`, `07_figures.R`, `09_topics.py`, methods note; comparison of LDA, BERTopic and TopicGPT | Claude drafted scripts and notes; user ran the topic model and figures and chose k and labels |
+| 20 Nov | Reddit data pipeline setup | Advisor deck with first topic results | User built the deck; Claude outlined it and reviewed |
+| 23-24 Nov | Reddit data pipeline setup; Reddit ML and AI subreddits (finding Reddit's category rankings, used in the selection rules) | Subreddit expansion to 151 with selection rules; filter v2; 150-subreddit run; figure updates; `--periods years` | Claude drafted rules and code; user made the selection decisions and ran everything |
+| 24 Nov | Text analysis class requirements | The three-analysis plan for this paper and the approach to documenting AI use | User set the RQ and sequence; Claude refined the email to the instructor |
+| 1 Dec | This conversation | This repository's infrastructure and this document | Claude drafted from the repositories and past conversations; user reviewed |
+
+From 1 December, the full chat log of the work in this repository is kept separately and submitted with the
+paper.
+
+---
+
+## References
+
+- Egami, N. et al. (2022) 'How to make causal inferences using texts', *Science Advances*, 8(42).
+- Grootendorst, M. (2022) 'BERTopic: Neural topic modeling with a class-based TF-IDF procedure', arXiv:2203.05794.
+- Koskie, Miller and Hall (2026): source of the core AI keywords (full reference to add).
+- Pessianzadeh, A. et al. (2026) 'In Generative AI We (Dis)Trust? Computational Analysis of Trust and Distrust in
+  Reddit Discussions', *TACL*, 14, pp. 1612-1638.
+- Pham, C.M. et al. (2023) 'TopicGPT: A prompt-based topic modeling framework', arXiv:2311.01449.
+- Full methods references for the topic model: `reddit-ai-politicization/docs/methods_topic_model.md`.
