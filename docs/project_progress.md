@@ -97,6 +97,9 @@ goes to GitHub.
 | 24 Nov | r/mentalhealth kept in the data but left out of figures | Its rules ban AI talk, so its near-zero AI share reflects moderation |
 | 24 Nov | Class paper: three analyses (keywords, embedding topics + LDA, TopicGPT); descriptives as context | Advisor feedback: a descriptive topic paper; one method family per analysis |
 | 1 Dec | New repo for this paper. Whether each script is copied (with a provenance note) or rewritten is **decided per script** as it is brought over | Keeps this repo to what the paper needs |
+| 1 Dec | **TopicGPT runs on a local open model**, chosen by trying a few candidates on a small sample; texts pseudonymized (no usernames, u/ mentions replaced) | Keeps Reddit text on the laptop, as the data plan requires; the ethics of LLMs on social media text to be raised with the instructor |
+| 1 Dec | **LDA in R** for the robustness check, adapting the approach from the class assignments | Familiar from the course; LDA rather than STM |
+| 1 Dec | Precision and recall on the 89 subreddits added on 23 Nov done as part of this paper's validation | The original hand check covered the first 62 |
 
 ---
 
@@ -164,26 +167,20 @@ used. Likely order:
    issue-to-term mappings: is each term in the right kind and issue, and what does a hand-coded sample say about
    each issue's precision?
 3. **Analysis 2:** `09_topics.py` (topics by year, which subsets of subreddits), then an **LDA robustness check**
-   (new) on the same samples, compared topic by topic. Intrusion tests if time allows; otherwise listed as an
+   (new, in R) on the same samples, compared topic by topic. Intrusion tests if time allows; otherwise listed as an
    extension.
-4. **Analysis 3:** **TopicGPT** (new): generation and refinement on a stratified sample of 1,000-2,000 texts,
+4. **Analysis 3:** **TopicGPT** (new, local open model): generation and refinement on a stratified sample of 1,000-2,000 texts,
    then assignment on a hand-coded validation sample, with prompts refined against the hand codes.
 
 ### Open questions
-- **TopicGPT and the data plan.** The data plan keeps Reddit text on the laptop, and the topic model uses a local
-  embedding model for that reason. TopicGPT needs an LLM: either an API (sending sampled texts to a provider:
-  check Reddit's data terms and IRB) or a local open model (the paper found open models in 2023 could assign but
-  not generate topics). This needs deciding before analysis 3.
-- **LDA or STM, in Python or R.** The methods note proposed STM with community type and period as covariates; the
-  class plan says LDA. STM is LDA with covariates, and the course works in R (`stm`, `topicmodels`).
+- **Which local model for TopicGPT.** Try a few open models on a small sample before choosing (decided 1 Dec to
+  run locally).
 - **Sample sizes in `09_topics.py`.** The methods note says up to 5,000 texts per subreddit-period cell
-  (per-subreddit models) and 1,500 (pooled); the script's defaults are 2,000 and 1,000. Settle which the paper
-  reports.
+  (per-subreddit models) and 1,500 (pooled); the script's defaults are 2,000 and 1,000. Settle when the script is
+  brought over.
 - **Which subreddits to model.** The first pass used 12 study subreddits from the 62-subreddit data. Candidates
   now: the same 12 (comparable with the deck), a partisan model (r/Conservative, r/Republican, r/democrats), or
   a wider set from the 150.
-- **Precision and recall on the 89 subreddits added on 23 Nov.** The dictionary is unchanged, but the hand check
-  was done on the original 62; the 24 Nov handoff listed a check on the new ones as a to-do.
 
 ---
 
