@@ -1,0 +1,16 @@
+# Copy this file to config/paths.yaml and edit it for this computer.
+# paths.yaml is in .gitignore, so drive letters never end up on GitHub. Use forward slashes.
+
+# Filtered data borrowed from the reddit-ai-politicization project (read-only from here):
+# its laptop working folder, holding the AI working set and the AI filter's count tables.
+source_root: "C:/Users/rmirza/Documents/RedditArchive/ai_politicization"
+
+# Parquet built by reddit-data-pipeline, on the external drive (read-only; only if needed).
+derived_root: "E:/RedditArchive/derived"
+
+# Working copies and intermediate files for this project, on the laptop outside OneDrive.
+work_root: "C:/Users/rmirza/Documents/RedditArchive/comm5500"
+
+# Optional. Figures and tables for the paper. Default: this repo's outputs/ folder, which Git
+# ignores but OneDrive backs up.
+# outputs_root: "C:/Users/rmirza/Documents/OneDrive/.../COMM_5500_Project Analysis/outputs"
