@@ -99,7 +99,7 @@ goes to GitHub.
 | 1 Dec | New repo for this paper. Whether each script is copied (with a provenance note) or rewritten is **decided per script** as it is brought over | Keeps this repo to what the paper needs |
 | 1 Dec | **TopicGPT runs on a local open model**, chosen by trying a few candidates on a small sample; texts pseudonymized (no usernames, u/ mentions replaced) | Keeps Reddit text on the laptop, as the data plan requires; the ethics of LLMs on social media text to be raised with the instructor |
 | 1 Dec | **LDA in R** for the robustness check, adapting the approach from the class assignments | Familiar from the course; LDA rather than STM |
-| 1 Dec | Precision and recall on the 89 subreddits added on 23 Nov done as part of this paper's validation | The original hand check covered the first 62 |
+| 1 Dec | Precision and recall on the 89 subreddits added on 23 Nov to be done as part of this paper's validation | The original hand check covered the first 62 |
 
 ---
 
