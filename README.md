@@ -2,12 +2,14 @@
 
 Analysis code for the COMM 5500 final paper.
 
-**RQ:** What topics are discussed on Reddit in relation to AI, and how do they vary over time and across
-communities? Three analyses on the same filtered dataset, with descriptive statistics as context:
+**RQs:** What topics are discussed on Reddit in relation to AI, and how do they change over time and across
+communities? What emotions are expressed, and towards whom? Three analyses on the same filtered dataset, with
+descriptive statistics as context and the keyword analysis as a validation check (revised 4 Dec):
 
-1. **Dictionary-based:** AI matches classified by keyword kind and by the issues they mention.
-2. **Embedding-based topic model** (BERTopic architecture), with **LDA** as a robustness check.
-3. **TopicGPT** (Pham et al. 2023) to refine and label topics, checked against a hand-coded sample.
+1. **Embedding-based topic model** (BERTopic architecture), with **LDA** (in R) as a robustness check.
+2. **LLM topic classification**, TopicGPT-style, on a stratified sample (about 1,000 items per subreddit).
+3. **LLM emotion classification** on the same sample: discrete emotions, their targets, valence and arousal,
+   validated against hand coding.
 
 The starting point is the **filtered AI dataset** from the
 [`reddit-ai-politicization`](https://github.com/ramirza1/reddit-ai-politicization) project (read-only here),
@@ -63,3 +65,5 @@ R scripts: open `COMM_5500_Project-Analysis.Rproj` in RStudio (or the repo folde
 - 1 Dec 2026: `docs/project_progress.md` records the project up to this point (data, decisions, existing
   scripts, validation, AI use). Next: bring over scripts one at a time (descriptives, analysis 1, analysis 2), then
   LDA and TopicGPT.
+- 4 Dec 2026: design revised: keyword analysis becomes validation; analyses are the topic model (+ LDA), LLM topic
+  classification and LLM emotion classification, with a hosted model through an API.
