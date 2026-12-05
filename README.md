@@ -58,6 +58,17 @@ then `C:\Users\rmirza\venvs\comm5500\Scripts\python.exe`. VS Code remembers it f
 activates the venv in new terminals and notebooks.
 
 R scripts: open `COMM_5500_Project-Analysis.Rproj` in RStudio (or the repo folder in VS Code).
+R packages: `install.packages(c("arrow", "dplyr", "tidyr", "readr", "yaml", "jsonlite"))`.
+
+## Scripts
+
+| Script | What it makes |
+|---|---|
+| `scripts/01_issue_counts.R` | Keyword categories (`config/issues.csv`) in every text of the AI working set: counts per subreddit and month, a flag file per subreddit (which text matched which category, no text), and a hand-check sample. R version of `06_issue_counts.py`; same regex engine (RE2, through Arrow) and the same counts. Whole AI communities by default (`--scope keywords` for keyword matches only). `Rscript scripts/01_issue_counts.R`; test first with `--subreddits antiai Conservative` |
+
+Inputs from `reddit-ai-politicization` are read from `source_root` (never written to); outputs go to `work_root`
+and copies of the tables to `outputs/`. Tests on fake data: `Rscript tests/test_issue_counts.R`.
+`config/subreddits.csv` is a copy of the list in `reddit-ai-politicization` (24 Nov), for categories.
 
 ## Status
 
@@ -67,3 +78,4 @@ R scripts: open `COMM_5500_Project-Analysis.Rproj` in RStudio (or the repo folde
   LDA and TopicGPT.
 - 4 Dec 2026: design revised: keyword analysis becomes validation; analyses are the topic model (+ LDA), LLM topic
   classification and LLM emotion classification, with a hosted model through an API.
+- 4 Dec 2026: keyword categories v3 (`config/issues.csv`) mapped to the LLM codebook topics; `01_issue_counts.R`.
