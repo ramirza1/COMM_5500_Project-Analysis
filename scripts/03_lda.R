@@ -242,3 +242,222 @@ for (dest in c(file.path(root, "latest", latest_name), file.path(outputs_root, "
 }
 cat(sprintf("Done in %.1f min -> %s\nStart with topics.csv and examples.csv; compare_bertopic.csv for the overlap.\n",
             as.numeric(difftime(Sys.time(), started, units = "mins")), run_dir))
+
+# --------------------------------------------------------------------------- 5. charts (as in the BERTopic script)
+#
+# The same charts as 02_topics.py makes for a BERTopic model, for this LDA run:
+#   wordclouds.png, wordclouds/topic_<k>.png   the 25 most probable words per topic (size = probability)
+#   shared_terms.png                           words in the top 25 of three or more topics
+#   topic_similarity.png                       how similar the topics are (cosine of their word distributions;
+#                                              high = candidates to merge)
+#   topic_map.png                              intertopic distance map (as in LDAvis): topics placed by how different
+#                                              their word distributions are, circle size = share of documents
+#                                              (in place of BERTopic's map of the texts)
+#   shares.png, shares_by_period.png           topic shares (most likely topic) by subreddit and by period
+#   compare_bertopic.png                       LDA topic x BERTopic topic: share of each LDA topic's documents
+# Written to the run folder and copied to <outputs_root>/lda/runs/<run>/ and lda/latest/<name>/.
+#
+# Pasted at the end of 03_lda.R it charts the run just made. Run on its own (Rscript, or select and run in RStudio
+# with the repo folder as working directory) it charts the latest run: set CHART_RUN below to chart another folder,
+# or pass --label / --k / --docs as for 03_lda.R.
+#
+# Extra packages: install.packages(c("ggplot2", "wordcloud"))
+
+CHART_RUN <- NULL   # e.g. "C:/.../lda/runs/20261205_131500_all_k15"; NULL = this run or the latest
+
+suppressPackageStartupMessages({
+  library(arrow); library(dplyr); library(tidyr); library(readr); library(yaml); library(jsonlite); library(ggplot2)
+})
+
+local({
+  args <- commandArgs(trailingOnly = TRUE)
+  opt <- function(name, default = NULL) { i <- which(args == paste0("--", name)); if (length(i)) args[i + 1] else default }
+
+  # ---- where the run is
+  if (!exists("cfg", inherits = TRUE)) {
+    cfg_path <- opt("config", file.path(getwd(), "config", "paths.yaml"))
+    if (!file.exists(cfg_path)) stop(cfg_path, " not found: run from the repo folder, or pass --config")
+    cfg <- read_yaml(cfg_path)
+  }
+  outputs_root <- if (!is.null(cfg$outputs_root)) cfg$outputs_root else file.path(getwd(), "outputs")
+  dir <- if (!is.null(CHART_RUN)) CHART_RUN else if (exists("run_dir", inherits = TRUE)) run_dir else {
+    name <- sprintf("%s_k%s", opt("label", "all"), opt("k", "15"))
+    if (opt("docs", "pooled") != "pooled") name <- paste0(name, "_", opt("docs"))
+    file.path(cfg$work_root, "lda", "latest", name)
+  }
+  for (f in c("doc_topics.parquet", "topics.csv", "topic_terms_top25.csv", "run_info.json"))
+    if (!file.exists(file.path(dir, f))) stop("Not found: ", file.path(dir, f), " (run 03_lda.R first, or set CHART_RUN)")
+  info <- fromJSON(file.path(dir, "run_info.json"))
+  k <- info$settings$k
+  name <- sprintf("LDA, %s documents (k = %d)", info$docs, k)
+  cat("Charts for", dir, "\n")
+
+  docs <- read_parquet(file.path(dir, "doc_topics.parquet"))
+  terms <- read_csv(file.path(dir, "topic_terms_top25.csv"), show_col_types = FALSE)
+  topics <- read_csv(file.path(dir, "topics.csv"), show_col_types = FALSE)
+  top3 <- vapply(seq_len(k), function(t) paste(head(terms$term[terms$topic == t], 3), collapse = ", "), "")
+  tlab <- paste0(seq_len(k), ": ", top3)
+  made <- character()
+  save <- function(p, file, w, h) {
+    ggsave(file.path(dir, file), p, width = w, height = h, dpi = 200, bg = "white")
+    made <<- c(made, file)
+  }
+
+  # ---- word clouds: a grid of every topic, and one image per topic
+  if (requireNamespace("wordcloud", quietly = TRUE)) {
+    cloud <- function(t, scale) {           # one topic's cloud; returns TRUE if all 25 words fitted
+      d <- terms[terms$topic == t, ]
+      fitted <- TRUE
+      set.seed(0)
+      withCallingHandlers(
+        wordcloud::wordcloud(d$term, d$probability, scale = scale, min.freq = 0, max.words = 25, random.order = FALSE,
+                             rot.per = 0.1, colors = viridisLite::viridis(8, end = 0.9)),
+        warning = function(w) if (grepl("could not be fit", conditionMessage(w))) { fitted <<- FALSE; invokeRestart("muffleWarning") })
+      fitted
+    }
+    # the largest word size at which all 25 words fit a panel of this size (tried off screen, shrinking by 10%)
+    fit <- function(t, w, h, mar, start) {
+      s <- start
+      repeat {
+        pdf(NULL, width = w, height = h); par(mar = mar)
+        ok <- cloud(t, s); dev.off()
+        if (ok || s[1] < 1.2) return(s)
+        s <- s * 0.9
+      }
+    }
+    cols <- if (k > 9) 4 else 3
+    rows <- ceiling(k / cols)
+    PW <- 3.1; PMAR <- c(0, 0, 1.1, 0)                  # square panels, room only for the topic title
+    png(file.path(dir, "wordclouds.png"), width = cols * PW, height = rows * PW + 0.45, units = "in", res = 200)
+    par(mfrow = c(rows, cols), mar = PMAR, oma = c(0, 0, 2, 0))
+    for (t in seq_len(rows * cols)) {
+      if (t <= k) {
+        cloud(t, fit(t, PW, PW, PMAR, c(6, 1)))
+        title(paste("Topic", t), cex.main = 1.1, font.main = 2, line = 0.2)
+      } else plot.new()
+    }
+    mtext(paste0(name, ": top 25 words per topic (size = probability)"), outer = TRUE, cex = 1.2, line = 0.5)
+    dev.off()
+    made <- c(made, "wordclouds.png")
+    dir.create(file.path(dir, "wordclouds"), showWarnings = FALSE)
+    for (t in seq_len(k)) {               # one image per topic, for reading closely or a slide
+      sc <- fit(t, 5, 5, c(0, 0, 0, 0), c(10, 1.5))
+      png(file.path(dir, "wordclouds", sprintf("topic_%02d.png", t)), width = 5, height = 5, units = "in", res = 200)
+      par(mar = c(0, 0, 0, 0)); cloud(t, sc); dev.off()
+    }
+  } else cat("  (word clouds skipped: install.packages(\"wordcloud\"))\n")
+
+  # ---- words shared by three or more topics' top 25
+  shared <- terms |> group_by(term) |> summarise(topics = list(sort(topic)), n_topics = n(), .groups = "drop") |>
+    filter(n_topics >= 3) |> arrange(desc(n_topics), term)
+  write_csv(shared |> mutate(topics = vapply(topics, paste, "", collapse = ", ")), file.path(dir, "shared_terms.csv"))
+  made <- c(made, "shared_terms.csv")
+  if (nrow(shared)) {
+    sh <- head(shared, 40) |> unnest(topics) |> mutate(term = factor(term, levels = rev(head(shared$term, 40))))
+    p <- ggplot(sh, aes(topics, term)) + geom_point(colour = "#2b6cb0", size = 2) +
+      scale_x_continuous(breaks = seq_len(k), limits = c(0.5, k + 0.5)) +
+      labs(x = "topic", y = NULL, title = paste0(name, ": words in the top 25 of three or more topics")) +
+      theme_minimal(10) + theme(panel.grid.minor = element_blank())
+    save(p, "shared_terms.png", 0.45 * k + 3, 0.28 * nlevels(sh$term) + 1.5)
+  }
+
+  # ---- topic similarity: cosine of the topic-word distributions (full ones if the model is in memory)
+  B <- if (exists("beta", inherits = TRUE) && is.matrix(beta) && nrow(beta) == k) beta else {
+    terms |> select(topic, term, probability) |> pivot_wider(names_from = term, values_from = probability, values_fill = 0, values_fn = sum) |>
+      arrange(topic) |> select(-topic) |> as.matrix()
+  }
+  basis <- if (exists("beta", inherits = TRUE) && is.matrix(beta) && nrow(beta) == k) "all words" else "their top 25 words"
+  Bn <- B / sqrt(rowSums(B^2))
+  sim <- Bn %*% t(Bn); diag(sim) <- NA
+  sd <- expand.grid(i = seq_len(k), j = seq_len(k)) |> mutate(v = sim[cbind(i, j)])
+  cut <- quantile(sd$v, 0.85, na.rm = TRUE)
+  p <- ggplot(sd, aes(j, i, fill = v)) + geom_tile() +
+    geom_text(aes(label = ifelse(is.na(v), "", sprintf("%.2f", v)), colour = !is.na(v) & v > cut), size = 1.9) +
+    scale_colour_manual(values = c(`TRUE` = "white", `FALSE` = "black"), guide = "none") +
+    scale_fill_gradient(low = "#f7fbff", high = "#08306b", na.value = "grey85", name = "cosine\nsimilarity") +
+    scale_y_reverse(breaks = seq_len(k), labels = tlab, expand = c(0, 0)) +
+    scale_x_continuous(breaks = seq_len(k), expand = c(0, 0)) +
+    labs(x = NULL, y = NULL, title = paste0(name, ": how similar the topics are (high = candidates to merge)"),
+         subtitle = paste("Cosine similarity of the topics' word distributions, over", basis)) +
+    theme_minimal(9) + theme(panel.grid = element_blank(), axis.text.y = element_text(size = 7))
+  save(p, "topic_similarity.png", 0.5 * k + 5, 0.4 * k + 2)
+
+  # ---- intertopic distance map (as in LDAvis): topics placed by how different their word distributions are
+  # (Jensen-Shannon distance, scaled to two dimensions), circle size = the topic's share of documents
+  P <- B / rowSums(B)
+  js <- function(p, q) { m <- (p + q) / 2; kl <- function(a, b) sum(ifelse(a > 0, a * log(a / b), 0)); sqrt((kl(p, m) + kl(q, m)) / 2) }
+  D <- matrix(0, k, k)
+  for (i in seq_len(k)) for (j in seq_len(k)) if (i < j) D[i, j] <- D[j, i] <- js(P[i, ], P[j, ])
+  xy <- cmdscale(D, k = 2)
+  docs_share <- tabulate(docs$topic, nbins = k) / nrow(docs)
+  md <- tibble(x = xy[, 1], y = xy[, 2], topic = seq_len(k), share = docs_share, lab = tlab)
+  p <- ggplot(md, aes(x, y)) +
+    geom_point(aes(size = share), shape = 21, fill = "#9ecae1", colour = "#2b6cb0", alpha = 0.7) +
+    geom_text(aes(label = topic), size = 3.2, fontface = "bold") +
+    geom_text(aes(label = sub("^\\d+: ", "", lab)), size = 2.4, vjust = 2.6, colour = "grey30") +
+    scale_size_area(max_size = 20, labels = scales::percent, name = "share of\ndocuments") +
+    scale_x_continuous(expand = expansion(mult = 0.15)) + scale_y_continuous(expand = expansion(mult = 0.15)) +
+    labs(x = "dimension 1", y = "dimension 2", title = paste0(name, ": intertopic distance map"),
+         subtitle = paste0("Topics placed by how different their word distributions are (Jensen-Shannon distance over ",
+                           basis, "): close = similar.\nCircle size: share of documents (each counted under its most likely topic).")) +
+    theme_minimal(10) + theme(plot.title = element_text(face = "bold"), panel.grid = element_blank(),
+                              axis.text = element_blank(), panel.border = element_rect(fill = NA, colour = "grey80"))
+  save(p, "topic_map.png", 10, 8)
+
+  # ---- topic shares (most likely topic, as BERTopic's one topic per text) by subreddit and by period
+  share_plot <- function(col, file) {
+    s <- docs |> count(.data[[col]], topic) |> group_by(.data[[col]]) |> mutate(share = n / sum(n)) |> ungroup() |>
+      complete(.data[[col]], topic = seq_len(k), fill = list(n = 0, share = 0))
+    if (col == "period") {
+      ord <- docs |> group_by(period) |> summarise(m = min(month), .groups = "drop") |> arrange(m) |> pull(period)
+      s[[col]] <- factor(s[[col]], levels = ord)
+    }
+    ncol_ <- length(unique(s[[col]]))
+    p <- ggplot(s, aes(.data[[col]], topic, fill = share)) + geom_tile() +
+      geom_text(aes(label = ifelse(share >= 0.01, sprintf("%.0f%%", 100 * share), ""), colour = share > 0.15), size = 2) +
+      scale_colour_manual(values = c(`TRUE` = "white", `FALSE` = "black"), guide = "none") +
+      scale_fill_gradient(low = "#f7fbff", high = "#08306b", labels = scales::percent, name = "share of the\ncolumn's texts") +
+      scale_y_reverse(breaks = seq_len(k), labels = tlab, expand = c(0, 0)) +
+      scale_x_discrete(expand = c(0, 0)) +
+      labs(x = NULL, y = NULL, title = paste0(name, ": topic shares by ", col),
+           subtitle = "Each text counted under its most likely topic") +
+      theme_minimal(9) + theme(panel.grid = element_blank(), axis.text.x = element_text(angle = 30, hjust = 1),
+                               axis.text.y = element_text(size = 7))
+    save(p, file, 1.1 * ncol_ + 5, 0.32 * k + 1.8)
+  }
+  share_plot("subreddit", "shares.png")
+  share_plot("period", "shares_by_period.png")
+
+  # ---- overlap with BERTopic
+  cp <- file.path(dir, "compare_bertopic.csv")
+  if (file.exists(cp)) {
+    cmp <- read_csv(cp, show_col_types = FALSE)
+    ag <- info$agreement_with_bertopic
+    p <- ggplot(cmp, aes(factor(bertopic), lda, fill = share_of_lda_topic)) + geom_tile() +
+      geom_text(aes(label = ifelse(share_of_lda_topic >= 0.05, sprintf("%.0f%%", 100 * share_of_lda_topic), ""),
+                    colour = share_of_lda_topic > 0.4), size = 2) +
+      scale_colour_manual(values = c(`TRUE` = "white", `FALSE` = "black"), guide = "none") +
+      scale_fill_gradient(low = "#f7fbff", high = "#08306b", labels = scales::percent, name = "share of the\nLDA topic") +
+      scale_y_reverse(breaks = seq_len(k), labels = tlab, expand = c(0, 0)) +
+      labs(x = "BERTopic topic", y = NULL, title = paste0(name, ": where each LDA topic's documents fall in BERTopic"),
+           subtitle = if (!is.null(ag$ari)) sprintf("Same %s documents. ARI %.2f, NMI %.2f (0 = no agreement, 1 = identical)",
+                                                    format(ag$documents_compared, big.mark = ","), ag$ari, ag$nmi) else NULL) +
+      theme_minimal(9) + theme(panel.grid = element_blank(), axis.text.y = element_text(size = 7))
+    save(p, "compare_bertopic.png", 0.35 * length(unique(cmp$bertopic)) + 5, 0.32 * k + 1.8)
+  }
+
+  # ---- copy to outputs/lda (charts and shared_terms.csv; word clouds too)
+  latest_name <- basename(dir)
+  run_name <- if (!is.null(info$run)) info$run else latest_name
+  if (grepl("^\\d{8}_\\d{6}_", latest_name)) latest_name <- sub("^\\d{8}_\\d{6}_", "", latest_name)
+  for (dest in unique(c(file.path(cfg$work_root, "lda", "latest", latest_name),
+                        file.path(outputs_root, "lda", "runs", run_name), file.path(outputs_root, "lda", "latest", latest_name)))) {
+    if (normalizePath(dest, mustWork = FALSE) == normalizePath(dir, mustWork = FALSE)) next
+    dir.create(file.path(dest, "wordclouds"), recursive = TRUE, showWarnings = FALSE)
+    ok <- suppressWarnings(file.copy(file.path(dir, made), dest, overwrite = TRUE))
+    wc <- list.files(file.path(dir, "wordclouds"), full.names = TRUE)
+    if (length(wc)) file.copy(wc, file.path(dest, "wordclouds"), overwrite = TRUE)
+    if (!all(ok)) cat("  Not updated (open elsewhere?):", file.path(dest, made[!ok]), "\n")
+  }
+  cat(sprintf("Charts: %s\n  in %s and %s\n", paste(made, collapse = ", "), dir, file.path(outputs_root, "lda")))
+})

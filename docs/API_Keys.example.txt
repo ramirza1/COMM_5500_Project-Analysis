@@ -1,6 +1,0 @@
-# API keys for scripts/05_model_selection.R (and the LLM run).
-# Copy this file to docs/API_Keys.txt (the script does it for you the first time) and replace the placeholders.
-# docs/API_Keys.txt is in .gitignore, so it never goes to GitHub. Leave a line as it is for a provider you don't use.
-OPENAI_API_KEY=your-openai-key-here
-ANTHROPIC_API_KEY=your-anthropic-key-here
-GEMINI_API_KEY=your-gemini-key-here
