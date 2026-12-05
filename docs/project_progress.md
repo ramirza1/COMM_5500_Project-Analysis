@@ -28,11 +28,11 @@ communities and whether it becomes politicized). For this class, the paper uses 
 methods on the same filtered dataset, with descriptive statistics as context. **Revised 4 Dec** (the 1 Dec version
 had the keyword analysis as analysis 1 and TopicGPT as analysis 3):
 
-| | Method | Status at 4 Dec |
+| | Method | Status at 5 Dec |
 |---|---|---|
 | Context | **Descriptive statistics:** volumes, AI share of discussion by community type and over time | Done (150-subreddit run, 24 Nov). Not counted as one of the three analyses |
 | Validation | **Keyword analysis:** each AI match classified by keyword kind and by which of 15 issues it mentions; now used to validate the topic model rather than as an analysis | Done; mapping to be reviewed |
-| Analysis 1 | **Embedding-based topic model** (BERTopic architecture: sentence embeddings, UMAP, k-means, c-TF-IDF labels), by year and community, with **LDA** (in R) as a robustness check | First pass done (20 Nov); LDA not written |
+| Analysis 1 | **Embedding-based topic model** (BERTopic architecture: sentence embeddings, UMAP, k-means, c-TF-IDF labels), by year and community, with **LDA** (in R) as a robustness check | First pass done (20 Nov); `02_topics.py` and `03_lda.R` ready, first runs 5 Dec |
 | Analysis 2 | **LLM topic classification**, TopicGPT-style (Pham et al. 2023): topics assigned to a stratified sample, with the model free to propose new ones | Not started |
 | Analysis 3 | **LLM emotion classification:** discrete emotion(s), the target of each, valence and arousal, on the same sample and in the same pass | Not started |
 
@@ -110,6 +110,12 @@ goes to GitHub.
 | 4 Dec | **Stratified sample of about 1,000 AI-matched items per subreddit** (about 149k) for LLM coding | Shares by community and period are what the RQs need, and a sample estimates them well at a fraction of the cost |
 | 4 Dec | **Hand coding** of topics, discrete emotions and targets (not valence or arousal) forms the gold standard. Emotions: anger, disgust, fear (negative, high arousal); sadness, disappointment (negative, low arousal); joy, excitement (positive, high arousal); optimism, relief (positive, lower arousal). Targets emerge from the coding | Discrete emotions are easier to code and validate by hand than valence and arousal scores; each maps onto a quadrant of the circumplex, which checks the LLM's valence and arousal |
 | 4 Dec | **Model selection:** candidate models code the same 100 hand-coded items on all five measures; the best-agreeing, cost-effective model is chosen | The task needs careful reading of language and context but is well bounded |
+| 4 Dec | **Coding prompt (codebook v1)** settled: 26 topics (functional vs commentary topics; AI capabilities and AGI split; education, privacy, health, military added), targets including foreign countries, valence and one emotion per text, both directed at the target(s), arousal for the text, two flags; six worked examples. Saved as `docs/LLM_Prompt_initial_pre_TopicGPT.md` | Worked through on hand-coded examples; emotion and valence toward the target keep the circumplex check consistent |
+| 4 Dec | **Keyword categories v3** (`config/issues.csv`): 23 categories mapped to the codebook topics (`llm_topics` column); the block copied from the AI filter dictionary replaced (circular); anti-AI slurs a category of their own; every pattern tested | The keyword analysis now validates the topics, so its categories must line up with them; precision on the topic still matters inside AI-related texts |
+| 4 Dec | Keyword counts rewritten in R (`01_issue_counts.R`), identical to the Python version; whole AI communities tagged by default | Easier to read and interpret; every text in an AI community is about AI |
+| 5 Dec | **BERTopic** script copied as `02_topics.py`; it saves the drawn sample (cleaned, lemmatized, tokenized) so the **LDA** (`03_lda.R`: Gibbs, k = 15, alpha = 5 / k) models the same documents and words | Both models must see the same data for the robustness check |
+| 5 Dec | **The LLM sample comes from the measurement half**, drawn fresh by `config/allocation.csv` (two tiers: 17 focal subreddits by period or quarter, posts and comments apart; the rest of each category). Same rules as the topic model (cleaning, 20 words, bots, duplicates, series start). Hand-coded sets (100, 150, hold-out) are drawn from it. BERTopic topics are assigned to the sampled texts by nearest topic centre for item-level comparison | Discover-then-measure: the codebook grew out of topics found on the discovery half, so it is measured on texts the topic model never saw. The halves are fixed by a hash of each id, so they cannot overlap |
+| 5 Dec | **Model selection, Pareto-style:** candidate models code the development set; choose the cheapest with acceptable agreement (about 60-70%, metric to fix), with the most expensive models as a ceiling. Costs in `docs/LLM selection table.xlsx` | Selection costs a few dollars for all models; the full run is $57 to $1,200 depending on the model |
 
 ---
 
