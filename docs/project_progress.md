@@ -17,23 +17,28 @@ summary and the commit history disagree, the commit history is the record.
 
 ## 1. Research question and design
 
-**RQ:** What topics are discussed on Reddit in relation to AI, and how do they vary over time and across
-communities?
+**RQs** (revised 4 Dec):
+1. What topics are discussed on Reddit in relation to AI, and how do they emerge and change over time and across
+   communities?
+2. What emotions are expressed in these discussions, and towards whom (AI itself, AI companies, pro- or anti-AI
+   users and so on)?
 
 The paper is carved out of a larger project on AI discourse on Reddit (how discussion of AI spreads across
 communities and whether it becomes politicized). For this class, the paper uses three distinct text-analysis
-methods on the same filtered dataset, with descriptive statistics as context:
+methods on the same filtered dataset, with descriptive statistics as context. **Revised 4 Dec** (the 1 Dec version
+had the keyword analysis as analysis 1 and TopicGPT as analysis 3):
 
-| | Method | Status at 1 Dec |
+| | Method | Status at 4 Dec |
 |---|---|---|
 | Context | **Descriptive statistics:** volumes, AI share of discussion by community type and over time | Done (150-subreddit run, 24 Nov). Not counted as one of the three analyses |
-| Analysis 1 | **Dictionary-based:** each AI match is classified by the kind of keyword it used, and by which of 15 issues it also mentions | Done; to be rerun and validated here |
-| Analysis 2 | **Embedding-based topic model** (BERTopic architecture: sentence embeddings, UMAP, k-means, c-TF-IDF labels), with **LDA** as a robustness check | First pass done (20 Nov); LDA not written |
-| Analysis 3 | **TopicGPT** (Pham et al. 2023) to refine and label the topic categories, checked against a hand-coded sample | Not started |
+| Validation | **Keyword analysis:** each AI match classified by keyword kind and by which of 15 issues it mentions; now used to validate the topic model rather than as an analysis | Done; mapping to be reviewed |
+| Analysis 1 | **Embedding-based topic model** (BERTopic architecture: sentence embeddings, UMAP, k-means, c-TF-IDF labels), by year and community, with **LDA** (in R) as a robustness check | First pass done (20 Nov); LDA not written |
+| Analysis 2 | **LLM topic classification**, TopicGPT-style (Pham et al. 2023): topics assigned to a stratified sample, with the model free to propose new ones | Not started |
+| Analysis 3 | **LLM emotion classification:** discrete emotion(s), the target of each, valence and arousal, on the same sample and in the same pass | Not started |
 
-The sequence moves from a researcher-defined vocabulary (analysis 1), to topics discovered from the texts
-(analysis 2), to LLM-generated topic labels checked by hand (analysis 3). Each step tests the one before: topics
-that appear only where the dictionary finds no issue show what the dictionary misses.
+The sequence moves from topics discovered from the texts (analysis 1) to an LLM's topic classification checked
+against hand coding (analysis 2), then adds emotion with a target (analysis 3). Without the target, sentiment
+misleads: a negative comment in a pro-AI community may be aimed at AI's critics, not at AI.
 
 **Starting point.** This paper takes the **filtered AI dataset** as given. The keyword filter that defines it was
 validated by precision and recall checks (section 5). Work here starts from the filter's outputs: the AI working
@@ -100,6 +105,11 @@ goes to GitHub.
 | 1 Dec | **TopicGPT runs on a local open model**, chosen by trying a few candidates on a small sample; texts pseudonymized (no usernames, u/ mentions replaced) | Keeps Reddit text on the laptop, as the data plan requires; the ethics of LLMs on social media text to be raised with the instructor |
 | 1 Dec | **LDA in R** for the robustness check, adapting the approach from the class assignments | Familiar from the course; LDA rather than STM |
 | 1 Dec | Precision and recall on the 89 subreddits added on 23 Nov to be done as part of this paper's validation | The original hand check covered the first 62 |
+| 4 Dec | **Keyword analysis becomes a validation exercise** for the topic model; **emotion classification added** as analysis 3 | Advisor feedback asked for topics and sentiment; the keyword issues impose categories defined in advance, so they serve better as a check on inductive topics |
+| 4 Dec | **Hosted LLM through an API rather than a local model** (reverses the 1 Dec decision) | Texts are pseudonymized; LLM classification of social media text is common practice; under OpenAI's, Anthropic's and Google's API terms (paid tiers), inputs are not used for training and are kept only for abuse monitoring (about 30 days; 55 for Gemini) |
+| 4 Dec | **Stratified sample of about 1,000 AI-matched items per subreddit** (about 149k) for LLM coding | Shares by community and period are what the RQs need, and a sample estimates them well at a fraction of the cost |
+| 4 Dec | **Hand coding** of topics, discrete emotions and targets (not valence or arousal) forms the gold standard. Emotions: anger, disgust, fear (negative, high arousal); sadness, disappointment (negative, low arousal); joy, excitement (positive, high arousal); optimism, relief (positive, lower arousal). Targets emerge from the coding | Discrete emotions are easier to code and validate by hand than valence and arousal scores; each maps onto a quadrant of the circumplex, which checks the LLM's valence and arousal |
+| 4 Dec | **Model selection:** candidate models code the same 100 hand-coded items on all five measures; the best-agreeing, cost-effective model is chosen | The task needs careful reading of language and context but is well bounded |
 
 ---
 
@@ -157,7 +167,7 @@ considered, 151 included). Methods notes: `docs/methods_topic_model.md`, `docs/d
 
 ---
 
-## 6. Plan for this repository
+## 6. Plan for this repository (updated 4 Dec)
 
 Script migration happens **one script at a time, on the user's lead**, each with a sense check before it is
 used. Likely order:
@@ -169,12 +179,18 @@ used. Likely order:
 3. **Analysis 2:** `09_topics.py` (topics by year, which subsets of subreddits), then an **LDA robustness check**
    (new, in R) on the same samples, compared topic by topic. Intrusion tests if time allows; otherwise listed as an
    extension.
-4. **Analysis 3:** **TopicGPT** (new, local open model): generation and refinement on a stratified sample of 1,000-2,000 texts,
-   then assignment on a hand-coded validation sample, with prompts refined against the hand codes.
+4. **Analyses 2 and 3:** hand-code a development set; write and review the coding prompt; run candidate models on
+   100 hand-coded items and choose one; check valence and arousal against the hand-coded emotions (circumplex
+   quadrants) and external benchmarks; a second round of hand coding to finalise the topic, emotion and target
+   lists and the prompt, keeping a clean hold-out; then the full sample of about 149k. Detail in the project's
+   planning notes (`topic-paper-scope.md`, `valence-arousal-approach.md`).
 
 ### Open questions
-- **Which local model for TopicGPT.** Try a few open models on a small sample before choosing (decided 1 Dec to
-  run locally).
+- **Which hosted model, at what cost.** Candidate models, prices and data terms in a table before the 100-item
+  comparison.
+- **Sampling within subreddits.** 1,000 items per subreddit spread over five years is about 200 a year, which
+  gives shares to within about ±7 points per subreddit-year; some small subreddits have fewer than 1,000 AI-matched
+  items in total.
 - **Sample sizes in `09_topics.py`.** The methods note says up to 5,000 texts per subreddit-period cell
   (per-subreddit models) and 1,500 (pooled); the script's defaults are 2,000 and 1,000. Settle when the script is
   brought over.
