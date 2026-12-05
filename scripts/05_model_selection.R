@@ -6,12 +6,21 @@
 # hand-coded texts (04_hand_sample.R), the output is the structured JSON of config/llm_schema_v1.json, and quality
 # is measured on each dimension of the codebook.
 #
+#   Rscript scripts/05_model_selection.R --sample <hand_sample.csv>      # models code the sample while you hand-code
+#   Rscript scripts/05_model_selection.R --coded <hand_coding.xlsx> --score-only   # then score, no new calls
 #   Rscript scripts/05_model_selection.R --coded <hand_coding.xlsx> --max-items 5 --iterations 1   # try it first
 #   Rscript scripts/05_model_selection.R --coded <hand_coding.xlsx>                               # all models
 #   Rscript scripts/05_model_selection.R --coded <file> --only gpt-6-luna claude-haiku-5-5        # some models
 #   Rscript scripts/05_model_selection.R --coded <file> --score-only                               # rescore, no calls
 #
-# Options: --coded <xlsx> (required: the coded sheet from 04_hand_sample.R), --config <paths.yaml>,
+# Running before the hand coding is done: --sample <hand_sample.csv> (from 04_hand_sample.R, the same rows as the
+# coding sheet) sends every text to the models and saves the responses, without scoring and without writing the
+# models' answers anywhere you would read them while coding (they stay in the raw .jsonl files: don't open those
+# until you have coded, so the hand codes stay blind). Once coded, --coded <file> --score-only scores the saved
+# responses; texts already answered are never sent again (responses are kept by text id, model and run).
+#
+# Options: --coded <xlsx> (the coding sheet from 04_hand_sample.R; scores the rows with ai_relevant filled in) or
+#          --sample <csv or xlsx> (texts to send, coded or not), --config <paths.yaml>,
 #          --models <csv> (default config/llm_models.csv), --only <models...>, --iterations <N> (default 3),
 #          --threshold <score> (default 0.6), --score <metrics, comma-separated> (default
 #          topics_micro_f1,targets_micro_f1,emotion_macro_f1), --concurrency <requests at a time> (default 8),
@@ -79,8 +88,10 @@ cfg <- yaml::read_yaml(opt("config", file.path(repo, "config", "paths.yaml")))
 if (is.null(cfg$work_root)) stop("Set work_root in config/paths.yaml")
 outputs_root <- if (!is.null(cfg$outputs_root)) cfg$outputs_root else file.path(repo, "outputs")
 
-coded_path <- opt("coded")
-if (is.null(coded_path) || !file.exists(coded_path)) stop("--coded <hand_coding.xlsx> (from 04_hand_sample.R, coded) is required")
+if (!is.null(opt("coded")) && !is.null(opt("sample"))) stop("Give --coded (scoring) or --sample (before coding), not both")
+coded_path <- opt("coded", opt("sample"))
+if (is.null(coded_path) || !file.exists(coded_path))
+  stop("--coded <hand_coding.xlsx> (coded) or --sample <hand_sample.csv> (not yet coded), from 04_hand_sample.R")
 iterations <- as.integer(opt("iterations", "3"))
 threshold <- as.numeric(opt("threshold", "0.6"))
 score_metrics <- strsplit(opt("score", "topics_micro_f1,targets_micro_f1,emotion_macro_f1"), ",")[[1]]
@@ -118,12 +129,14 @@ full_n <- as.numeric(opt("full-n", sum(read_csv(file.path(repo, "config", "alloc
 
 # --------------------------------------------------------------------------- the hand codes (gold)
 
-sheet <- read.xlsx(coded_path, sheet = "coding", na.strings = c("", "NA"))
-sheet[] <- lapply(sheet, function(x) if (is.character(x)) trimws(x) else x)
+all_rows <- if (grepl("\\.csv$", coded_path, ignore.case = TRUE)) {
+  as.data.frame(read_csv(coded_path, col_types = cols(.default = "c"), na = c("", "NA")))
+} else read.xlsx(coded_path, sheet = "coding", na.strings = c("", "NA"))
+all_rows[] <- lapply(all_rows, function(x) if (is.character(x)) trimws(x) else x)
+if (max_items > 0) all_rows <- head(all_rows, max_items)
 tf <- function(x) ifelse(is.na(x), NA, tolower(as.character(x)) %in% c("true", "1", "yes"))
-sheet <- sheet[!is.na(sheet$ai_relevant), ]
-if (!nrow(sheet)) stop("No coded rows in ", coded_path, " (ai_relevant is blank everywhere)")
-if (max_items > 0) sheet <- head(sheet, max_items)
+sheet <- all_rows[!is.na(all_rows$ai_relevant), ]              # the hand-coded rows (none yet: models code, no scoring)
+if (!nrow(sheet) && score_only) stop("No coded rows in ", coded_path, " (ai_relevant is blank everywhere): nothing to score")
 codes_of <- function(df, cols) lapply(seq_len(nrow(df)), function(i) {
   v <- unlist(df[i, intersect(cols, names(df))], use.names = FALSE); unique(v[!is.na(v) & nzchar(v)])
 })
@@ -137,8 +150,9 @@ gold <- tibble(
   }),
   emotion = sheet$emotion, emotion_targets = codes_of(sheet, paste0("emotion_target_", 1:2)),
   arousal = sheet$arousal, seeks_information = tf(sheet$seeks_information), anti_ai_insult = tf(sheet$anti_ai_insult))
-items <- tibble(id = sheet$id, subreddit = sheet$subreddit, kind = sheet$kind, title = sheet$title, text = sheet$text)
-cat(sprintf("%d hand-coded texts (%d about AI); %d models x %d runs; prompt version %s\n", nrow(gold),
+items <- tibble(id = all_rows$id, subreddit = all_rows$subreddit, kind = all_rows$kind, title = all_rows$title,
+                text = all_rows$text)                            # every text in the file is sent, coded or not
+cat(sprintf("%d texts (%d hand-coded, %d about AI); %d models x %d runs; prompt version %s\n", nrow(items), nrow(gold),
             sum(gold$relevant), nrow(models), iterations, prompt_version))
 
 # --------------------------------------------------------------------------- requests
@@ -232,6 +246,10 @@ read_raw <- function(f) {
 # The mock provider (tests only): answers from the hand codes, right with probability q (api_model "mock-<q>")
 mock_response <- function(m, it, k) {
   q <- as.numeric(sub("^mock-", "", m$api_model)); g <- gold[gold$id == it$id, ]
+  if (!nrow(g)) g <- tibble(relevant = TRUE, topics = list("ai_art"), targets = list("ai_technology"),
+                            valence = list(c(ai_technology = "low")), emotion = "anger",
+                            emotion_targets = list("ai_technology"), arousal = "high",
+                            seeks_information = FALSE, anti_ai_insult = FALSE)      # no hand codes yet
   set.seed(sum(utf8ToInt(paste(m$model, it$id, k))))
   pick <- function(right, wrong) if (runif(1) < q) right else wrong
   tg <- if (length(g$targets[[1]])) g$targets[[1]] else character()
@@ -292,6 +310,13 @@ if (flag("dry-run")) {                       # the request each model would get 
 if (!score_only) {
   cat("Calling the models (responses saved as they arrive; rerun to resume)\n")
   for (j in seq_len(nrow(models))) for (k in seq_len(iterations)) run_model(models[j, ], k)
+}
+if (!nrow(gold)) {
+  cat(sprintf("\nNo hand codes yet: the models' responses are saved in %s (don't open them until you have coded).\n", raw_dir),
+      "Once coded, score them without new calls:\n",
+      sprintf("  Rscript scripts/05_model_selection.R --coded <your coded hand_coding.xlsx> --score-only --iterations %d\n", iterations),
+      sep = "")
+  quit(save = "no")
 }
 
 # --------------------------------------------------------------------------- parse
