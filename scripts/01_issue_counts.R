@@ -1,46 +1,16 @@
 # 01_issue_counts.R: keyword topics in the AI talk.
-#
-# R version of 06_issue_counts.py in reddit-ai-politicization (rewritten for this paper, 4 Dec 2026). For every
-# post and comment in the AI working set, which keyword categories in config/issues.csv it mentions (jobs, data
-# centres, education, ...). Counts per subreddit and month, a flag file per subreddit (which text matched which
-# category, for comparing with the LLM codes and the topic model), and a sample to check by hand.
-#
+##
 #   Rscript scripts/01_issue_counts.R                                  # every subreddit, whole AI communities
 #   Rscript scripts/01_issue_counts.R --subreddits antiai Conservative # small test first
 #   Rscript scripts/01_issue_counts.R --scope keywords                 # keyword matches only (as the Python version)
-#   or in R / RStudio / VS Code: source("scripts/01_issue_counts.R") with the repo folder as working directory
 #
-# Options: --config <paths.yaml>, --issues <csv>, --scope whole|keywords, --sample <n per category>,
-#          --seed <n>, --subreddits <names...>
+
 #
 # Which texts (--scope):
 #   whole (default)  in an AI community extracted whole by 05_ai_texts.py --whole-communities, every post and
 #                    comment: the community is about AI by its own definition. Elsewhere, the keyword matches.
 #   keywords         keyword matches everywhere (the AI filter's `ai` flag), as 06_issue_counts.py did.
 #   The scope used for each subreddit is a column in every output.
-#
-# A text mentions a category when any of its terms appears in it. One text can mention several categories, so
-# never sum the category rows: "(no category)" counts texts that mention none, and "(all texts)" is the total for
-# shares. Bot and template texts found by 01b_bot_texts.py are left out.
-#
-# Reads (the reddit-ai-politicization working folder, `source_root` in config/paths.yaml; nothing is written there):
-#   <source_root>/ai_texts/<subreddit>_<kind>.parquet   texts from 05_ai_texts.py (id, month, ai, text)
-#   <source_root>/ai_texts/<subreddit>.json             whether 05 extracted the subreddit whole
-#   <source_root>/bots/latest/bot_ids.parquet           bot and template texts from 01b_bot_texts.py
-#   config/issues.csv, config/subreddits.csv            in this repo
-#
-# Writes one folder per run, never overwritten (<work_root> from config/paths.yaml, on the laptop):
-#   <work_root>/issue_counts/runs/<YYYYMMDD_HHMMSS>/ and a copy in latest/:
-#     issue_monthly.csv    subreddit, category, scope, month, issue, posts, comments
-#     issue_sample.csv     random texts per category (text centred on the match), blank `relevant` and `notes`
-#     issues.csv           the list used; run_info.json: time, command, inputs, counts
-#   <work_root>/issue_counts/runs/<id>/item_flags/<subreddit>_<kind>.parquet
-#                          id, month, one TRUE/FALSE column per category (no text): stays on the laptop
-#   The CSVs are also copied to <outputs_root>/issue_counts/ (default: this repo's outputs/, outside Git).
-#
-# Regex: matching runs inside Arrow, which uses the same engine (RE2) as the Python scripts, so the patterns in
-# issues.csv behave exactly as tested (scripts/dev/build_issues_v3.py). Patterns are case-insensitive unless
-# case_sensitive is "yes".
 #
 # Packages: install.packages(c("arrow", "dplyr", "tidyr", "readr", "yaml", "jsonlite"))
 
