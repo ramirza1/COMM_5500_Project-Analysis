@@ -109,5 +109,33 @@ Sys.sleep(1.1)
 r2 <- run("--exclude-ids", file.path(r$dir, "hand_sample.csv"), "--seed", "7")
 check("--exclude-ids: a second round shares no text with the first", !any(r2$s$id %in% s$id) && nrow(r2$s) == 20)
 
+# 3. A category whose only subreddit is focal (General: r/AskReddit). "(all in the category)" in the allocation
+#    draws from it; "(rest of the category)" has nothing left, so that run falls short and --top-up fills the gap.
+write_parquet(make("t1_ar", 300, c("2025-05", "2025-06"), c(TRUE, TRUE, FALSE), "comments"), file.path(texts, "askreddit_comments.parquet"))
+gen <- tibble(tier = c("focal", "category"), group = c("AskReddit", "General (comparator)"),
+              subreddit = c("AskReddit", "(rest of the category)"), category = "General (comparator)",
+              kind = c("comments", "posts and comments"), cell_unit = "period", cell = "2025", N = 100,
+              n_cap400 = 100, n_cap1000 = c(500, 500))
+write_csv(gen, file.path(tmp, "alloc_rest.csv"))
+write_csv(mutate(gen, subreddit = c("AskReddit", "(all in the category)")), file.path(tmp, "alloc_all.csv"))
+run_alloc <- function(alloc, ...) {
+  out <- system2(file.path(R.home("bin"), "Rscript"), c(file.path(repo, "scripts", "04_hand_sample.R"), "--config", cfg,
+                 "--allocation", file.path(tmp, alloc), ...), stdout = TRUE, stderr = TRUE, env = "LC_ALL=C.UTF-8")
+  if (!is.null(attr(out, "status"))) { cat(out, sep = "\n"); stop("04_hand_sample.R failed") }
+  d <- tail(sort(list.dirs(file.path(tmp, "work", "hand_coding"), recursive = FALSE)), 1)
+  list(dir = d, s = read_csv(file.path(d, "hand_sample.csv"), show_col_types = FALSE),
+       cells = read_csv(file.path(d, "cells.csv"), show_col_types = FALSE))
+}
+Sys.sleep(1.1); ra <- run_alloc("alloc_all.csv", "--n", "10")
+check("'(all in the category)': a category whose only subreddit is focal still gets its texts",
+      nrow(ra$s) == 10 && all(ra$cells$drawn == ra$cells$wanted) && sum(ra$s$subreddit == "AskReddit") == 10)
+Sys.sleep(1.1); rr <- run_alloc("alloc_rest.csv", "--n", "10")
+check("'(rest of the category)': nothing left outside the focal tier, so the run falls short (5 of 10)",
+      nrow(rr$s) == 5 && rr$cells$drawn[rr$cells$tier == "category"] == 0)
+Sys.sleep(1.1); rt <- run_alloc("alloc_all.csv", "--top-up", rr$dir)
+check("--top-up: draws only the shortfall (5), in the short cell, none of the earlier texts",
+      nrow(rt$s) == 5 && all(rt$cells$tier == "category") && !any(rt$s$id %in% rr$s$id))
+check("--top-up: rows numbered after the earlier run's", min(rt$s$row) == max(rr$s$row) + 1)
+
 cat(if (fails) sprintf("%d test(s) failed\n", fails) else "All tests passed.\n")
 quit(status = if (fails) 1 else 0)

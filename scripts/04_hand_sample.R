@@ -6,7 +6,9 @@
 #
 # Options: --config <paths.yaml>, --n <texts> (default 150), --cap 400|1000 (default 1000), --seed (default 20261205),
 #          --allocation <csv> (default config/allocation.csv),
-#          --exclude-ids <csv with an id column> (texts already coded, e.g. an earlier round), --label <name>
+#          --exclude-ids <csv with an id column> (texts already coded, e.g. an earlier round), --label <name>,
+#          --top-up <earlier run folder> (draw only the texts that run fell short of, in the cells it fell short in;
+#          rows numbered after its last row, so the new sheet's rows can be pasted under the old ones)
 #
 # What it draws: a random subsample of the texts the LLM will code, so the hand codes stand for the same population.
 #   1. Cells: config/allocation.csv (17_sample_allocation.py), two tiers: the 17 focal subreddits by period or quarter,
@@ -82,6 +84,23 @@ u <- runif(1)
 cum <- cumsum(n_total * alloc$alloc_n / sum(alloc$alloc_n))
 alloc$wanted <- as.integer(floor(cum - u) - floor(c(0, head(cum, -1)) - u))
 stopifnot(sum(alloc$wanted) == n_total)
+
+# --top-up <earlier run folder>: draw only what that run fell short by, cell by cell, and none of its texts
+top_up <- opt("top-up", NULL)
+row_start <- 0
+if (!is.null(top_up)) {
+  prev <- read_csv(file.path(top_up, "cells.csv"), show_col_types = FALSE)
+  short <- prev |> mutate(wanted = wanted - drawn) |> filter(wanted > 0) |>
+    select(tier, group, kind, cell_unit, cell, wanted)
+  if (!nrow(short)) stop("Nothing to top up: every cell in ", top_up, " got the texts it wanted")
+  alloc <- alloc |> select(-wanted) |> inner_join(short, by = c("tier", "group", "kind", "cell_unit", "cell"))
+  prev_sample <- read_csv(file.path(top_up, "hand_sample.csv"), show_col_types = FALSE)
+  exclude_ids_topup <- prev_sample$id
+  row_start <- max(prev_sample$row)
+  n_total <- sum(alloc$wanted)
+  label <- paste0(basename(top_up), "_topup")
+  set.seed(seed + 1)                                             # a fresh random order for the top-up draws
+}
 cells <- filter(alloc, wanted > 0)
 cat(sprintf("%d texts over %d of %d cells (cap %s allocation)\n", n_total, nrow(cells), nrow(alloc), cap))
 
@@ -94,6 +113,7 @@ if (!"series_start" %in% names(subs)) subs$series_start <- ""
 focal_keys <- norm_sub(unique(alloc$subreddit[alloc$tier == "focal"]))
 bot_ids <- read_bot_ids(cfg$source_root)
 skip_ids <- if (!is.null(exclude_path)) read_csv(exclude_path, show_col_types = FALSE)$id else character()
+if (!is.null(top_up)) skip_ids <- union(skip_ids, exclude_ids_topup)
 
 # id, month and flags of one subreddit's file (no text), with the filters that need no text; kept for reuse
 cand_cache <- new.env()
@@ -123,8 +143,11 @@ cell_candidates <- function(cell) {
     cat_ <- subs$category[subs$key == key][1]
     keys <- key
     kw <- scope_of(texts_dir, key, cat_) == "keywords"
-  } else {                                                       # the rest of the category: keyword matches only
-    keys <- subs$key[subs$category == cell$group & !subs$key %in% focal_keys & subs$key != "mentalhealth"]
+  } else {                                                       # a category: keyword matches only
+    keys <- subs$key[subs$category == cell$group & subs$key != "mentalhealth"]
+    # as the allocation was built: "(all in the category)" (17 --category-with-focal) draws from every subreddit
+    # in the category, the focal ones included; "(rest of the category)" from those outside the focal tier only
+    if (!identical(cell$subreddit, "(all in the category)")) keys <- setdiff(keys, focal_keys)
     kw <- TRUE
   }
   x <- bind_rows(lapply(keys, function(k) bind_rows(lapply(kinds, function(kd) candidates(k, kd, kw)))))
@@ -185,7 +208,7 @@ sample <- sample[sample.int(nrow(sample)), ]                       # coding orde
 post <- sample$kind == "submissions"
 parts <- split_post(sample$text)
 sample <- sample |>
-  transmute(row = seq_len(n()), id, subreddit = unname(subs_by_key[key]), category = unname(cats_by_key[key]),
+  transmute(row = row_start + seq_len(n()), id, subreddit = unname(subs_by_key[key]), category = unname(cats_by_key[key]),
             tier, group, kind = ifelse(post, "post", "comment"), period = period_of(month), cell, month,
             title = ifelse(post, clean_text(parts$title), NA_character_),
             text = ifelse(post, clean_text(parts$body), clean_text(text)),
