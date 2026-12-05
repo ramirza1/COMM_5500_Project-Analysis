@@ -30,8 +30,9 @@ __pycache__/
 .RData
 .Ruserdata
 
-# API keys: never in the repo (keep the file outside it; these catch a copy left here)
+# API keys: docs/API_Keys.txt (from docs/API_Keys.example.txt, which is tracked) and any stray copy
 API_Keys.txt
 *api_keys*
 *API_Keys*
 .Renviron
+!docs/API_Keys.example.txt

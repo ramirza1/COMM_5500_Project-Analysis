@@ -15,7 +15,3 @@ work_root: "C:/Users/rmirza/Documents/RedditArchive/comm5500"
 # ignores but OneDrive backs up.
 # outputs_root: "C:/Users/rmirza/Documents/OneDrive/.../COMM_5500_Project Analysis/outputs"
 
-# Optional. API keys for 05_model_selection.R and the LLM run: a text file of KEY=value lines
-# (OPENAI_API_KEY=..., ANTHROPIC_API_KEY=..., GEMINI_API_KEY=...), kept outside the repo and OneDrive.
-# Without it, the keys are read from the environment.
-# api_keys_file: "C:/Users/rmirza/Documents/keys/llm_api_keys.txt"
