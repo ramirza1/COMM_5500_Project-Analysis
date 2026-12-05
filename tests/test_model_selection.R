@@ -42,6 +42,7 @@ models <- tibble::tribble(
   "gemini-x",    "gemini",    "gemini-2.5-flash-lite", 0.1,     0.4,           0.05,               0.2) |>
   mutate(reasoning_effort = c("", "", "", "minimal", "", ""), temperature = "", max_tokens = "4000", include = "yes", notes = "")
 write_csv(models, file.path(tmp, "models.csv"))
+write_csv(bind_rows(models, mutate(models[1, ], model = "mock-new", api_model = "mock-0.7")), file.path(tmp, "models2.csv"))
 cfg <- file.path(tmp, "paths.yaml")
 writeLines(c(sprintf('work_root: "%s"', file.path(tmp, "work")), sprintf('outputs_root: "%s"', file.path(tmp, "outputs")),
              sprintf('source_root: "%s"', tmp)), cfg)
@@ -106,6 +107,25 @@ check("rerun: every text already answered, nothing called again", sum(vapply(raw
 Sys.sleep(1.1); run("--only", "mock-best", "mock-good", "--iterations", "2", "--score-only", "--threshold", "0.9")
 sel2 <- read_csv(file.path(latest(), "selection.csv"), show_col_types = FALSE)
 check("--score-only with another threshold: mock-best chosen at 0.9", identical(sel2$model[sel2$chosen], "mock-best"))
+
+# 4. Models code the sample before the hand coding is done, then score once coded, without new calls
+uncoded <- coding; uncoded[, 9:ncol(uncoded)] <- NA                 # the coding columns blank, as 04 writes them
+write_csv(uncoded, file.path(tmp, "hand_sample.csv"), na = "")
+run_sample <- function(...) system2(file.path(R.home("bin"), "Rscript"), c(file.path(repo, "scripts", "05_model_selection.R"),
+  "--config", cfg, ...), stdout = TRUE, stderr = TRUE, env = "LC_ALL=C.UTF-8")
+check("--coded and --sample together are refused", !is.null(attr(suppressWarnings(run_sample("--coded", coded, "--sample", coded)), "status")))
+out <- run_sample("--sample", file.path(tmp, "hand_sample.csv"), "--only", "mock-new", "--iterations", "2",
+                  "--models", file.path(tmp, "models2.csv"))
+raw_new <- list.files(file.path(tmp, "work", "model_selection", "raw"), "jsonl$", recursive = TRUE, full.names = TRUE)
+raw_new <- raw_new[grepl("mock-new", raw_new)]
+check("before coding: every text answered (2 runs x 40), nothing scored",
+      any(grepl("No hand codes yet", out)) && sum(vapply(raw_new, function(f) length(readLines(f)), 0L)) == 80)
+n_before <- sum(vapply(raw_new, function(f) length(readLines(f)), 0L))
+Sys.sleep(1.1)
+out <- run("--only", "mock-new", "--iterations", "2", "--score-only", "--models", file.path(tmp, "models2.csv"))
+sel3 <- read_csv(file.path(latest(), "selection.csv"), show_col_types = FALSE)
+check("after coding: --score-only scores the saved responses, no new calls",
+      identical(sel3$model, "mock-new") && sum(vapply(raw_new, function(f) length(readLines(f)), 0L)) == n_before)
 
 cat(if (fails) sprintf("%d test(s) failed\n", fails) else "All tests passed.\n")
 quit(status = if (fails) 1 else 0)
