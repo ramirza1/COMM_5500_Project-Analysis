@@ -8,6 +8,7 @@ that the LDA script reads.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -27,7 +28,7 @@ def run(*args: str) -> str:
 
 
 def main() -> None:
-    tmp = Path(tempfile.mkdtemp())
+    tmp = Path(os.environ.get("TOPICS_TEST_DIR") or tempfile.mkdtemp())   # set it to keep the outputs
     texts = tmp / "source" / "ai_texts"
     texts.mkdir(parents=True)
     rng = np.random.default_rng(3)

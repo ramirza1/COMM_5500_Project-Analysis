@@ -58,7 +58,7 @@ then `C:\Users\rmirza\venvs\comm5500\Scripts\python.exe`. VS Code remembers it f
 activates the venv in new terminals and notebooks.
 
 R scripts: open `COMM_5500_Project-Analysis.Rproj` in RStudio (or the repo folder in VS Code).
-R packages: `install.packages(c("arrow", "dplyr", "tidyr", "readr", "yaml", "jsonlite"))`.
+R packages: `install.packages(c("arrow", "dplyr", "tidyr", "readr", "yaml", "jsonlite", "quanteda", "topicmodels"))`.
 
 ## Scripts
 
@@ -66,9 +66,10 @@ R packages: `install.packages(c("arrow", "dplyr", "tidyr", "readr", "yaml", "jso
 |---|---|
 | `scripts/01_issue_counts.R` | Keyword categories (`config/issues.csv`) in every text of the AI working set: counts per subreddit and month, a flag file per subreddit (which text matched which category, no text), and a hand-check sample. R version of `06_issue_counts.py`; same regex engine (RE2, through Arrow) and the same counts. Whole AI communities by default (`--scope keywords` for keyword matches only). `Rscript scripts/01_issue_counts.R`; test first with `--subreddits antiai Conservative` |
 | `scripts/02_topics.py` | Embedding topic model (BERTopic architecture). Copy of `09_topics.py` (reddit-ai-politicization, 5 Dec 2026): same sampling, cleaning, models and outputs; reads texts from `source_root`, writes to `work_root`, reuses that repo's cached embeddings. New: saves the drawn sample (`sample/sample_texts.parquet`: cleaned, lemmatized and tokenized text with the stopword list) for the LDA, so both models use the same documents and words. `--sample-only` draws and saves the sample without modelling. Needs `requirements-topics.txt` |
+| `scripts/03_lda.R` | LDA robustness check (quanteda, topicmodels): Gibbs, k = 15, alpha = 5 / k, seed 100, on the pooled sample `02_topics.py` saved, so it models the same documents and words as BERTopic (no cleaning of its own). Outputs topics, top words, examples, shares by subreddit x period and the overlap with BERTopic's topics (ARI, NMI). `Rscript scripts/03_lda.R` (`--quick` to test, `--k`, `--label all_sample` after a `--sample-only` run) |
 
 Inputs from `reddit-ai-politicization` are read from `source_root` (never written to); outputs go to `work_root`
-and copies of the tables to `outputs/`. Tests on fake data: `Rscript tests/test_issue_counts.R`, `python tests/test_topics.py`.
+and copies of the tables to `outputs/`. Tests on fake data: `Rscript tests/test_issue_counts.R`, `python tests/test_topics.py`, `Rscript tests/test_lda.R`.
 `config/subreddits.csv` and `config/keywords.csv` are copies of the lists in `reddit-ai-politicization`
 (categories, and the dictionary that defined the dataset, used to flag texts matching general AI terms only).
 
@@ -82,3 +83,4 @@ and copies of the tables to `outputs/`. Tests on fake data: `Rscript tests/test_
   classification and LLM emotion classification, with a hosted model through an API.
 - 4 Dec 2026: keyword categories v3 (`config/issues.csv`) mapped to the LLM codebook topics; `01_issue_counts.R`.
 - 5 Dec 2026: `02_topics.py` (BERTopic, from `09_topics.py`) with the sample saved for the LDA.
+- 5 Dec 2026: `03_lda.R` (LDA on the same sample as BERTopic).
