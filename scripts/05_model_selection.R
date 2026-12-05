@@ -18,8 +18,9 @@
 #          --max-items <n> (first n coded texts), --full-n <texts in the full run> (default: the cap-1,000 allocation),
 #          --score-only (no API calls: score what is saved), --dry-run (write each model's request, send nothing)
 #
-# API keys: environment variables OPENAI_API_KEY, ANTHROPIC_API_KEY, GEMINI_API_KEY, or a file of KEY=value lines
-# named in config/paths.yaml as api_keys_file (outside the repo; read with readRenviron). Keys are never printed or saved.
+# API keys: docs/API_Keys.txt, one KEY=value line per provider (OPENAI_API_KEY, ANTHROPIC_API_KEY, GEMINI_API_KEY).
+# Git ignores it. The first run that calls a model copies docs/API_Keys.example.txt there and stops, so you can fill
+# in the placeholders. Keys already set in the environment are used if the file has none. Never printed or saved.
 #
 # Requests: system message = docs/LLM_Prompt_v1.md; user message = the text as JSON ({"subreddit", "kind", "title",
 # "text"}, as the prompt's examples show); structured output = config/llm_schema_v1.json (numeric bounds removed for
@@ -77,7 +78,6 @@ repo <- find_repo("05_model_selection.R")
 cfg <- yaml::read_yaml(opt("config", file.path(repo, "config", "paths.yaml")))
 if (is.null(cfg$work_root)) stop("Set work_root in config/paths.yaml")
 outputs_root <- if (!is.null(cfg$outputs_root)) cfg$outputs_root else file.path(repo, "outputs")
-if (!is.null(cfg$api_keys_file) && file.exists(cfg$api_keys_file)) readRenviron(cfg$api_keys_file)
 
 coded_path <- opt("coded")
 if (is.null(coded_path) || !file.exists(coded_path)) stop("--coded <hand_coding.xlsx> (from 04_hand_sample.R, coded) is required")
@@ -146,9 +146,20 @@ cat(sprintf("%d hand-coded texts (%d about AI); %d models x %d runs; prompt vers
 user_message <- function(it) as.character(toJSON(list(subreddit = it$subreddit, kind = it$kind,
                                                       title = if (is.na(it$title)) NULL else it$title,
                                                       text = it$text), auto_unbox = TRUE, null = "null"))
-key_of <- function(provider) {
-  k <- Sys.getenv(switch(provider, openai = "OPENAI_API_KEY", anthropic = "ANTHROPIC_API_KEY", gemini = "GEMINI_API_KEY"))
-  if (!nzchar(k)) stop("No API key for ", provider, ": set it in the environment or in api_keys_file (config/paths.yaml)")
+keys_file <- file.path(repo, "docs", "API_Keys.txt")
+keys_loaded <- FALSE
+key_of <- function(provider) {                 # read docs/API_Keys.txt once, when a model is first called
+  if (!keys_loaded) {
+    if (!file.exists(keys_file)) {
+      file.copy(file.path(repo, "docs", "API_Keys.example.txt"), keys_file)
+      stop("Created ", keys_file, " with placeholders: put your API keys in it (Git ignores it), then run again.")
+    }
+    readRenviron(keys_file)
+    keys_loaded <<- TRUE
+  }
+  var <- switch(provider, openai = "OPENAI_API_KEY", anthropic = "ANTHROPIC_API_KEY", gemini = "GEMINI_API_KEY")
+  k <- Sys.getenv(var)
+  if (!nzchar(k) || grepl("^your-.*-here$", k)) stop("No ", var, " yet: replace its placeholder in ", keys_file)
   k
 }
 build_body <- function(m, it) {
