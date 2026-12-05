@@ -29,3 +29,9 @@ __pycache__/
 .Rhistory
 .RData
 .Ruserdata
+
+# API keys: never in the repo (keep the file outside it; these catch a copy left here)
+API_Keys.txt
+*api_keys*
+*API_Keys*
+.Renviron

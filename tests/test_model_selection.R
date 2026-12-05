@@ -1,0 +1,111 @@
+# Tests for scripts/05_model_selection.R with mock models (no API keys, no network).
+#   Rscript tests/test_model_selection.R        from the repo folder (set SELECT_TEST_DIR to keep the outputs)
+# Mock models answer from the hand codes, right with probability q (api_model "mock-<q>"). Checks: the requests
+# each provider would get (--dry-run), parsing and every metric, scores ordered by q, the cheapest model above the
+# threshold chosen, the Pareto frontier, resuming without new calls, and --score-only.
+
+suppressPackageStartupMessages({ library(readr); library(dplyr); library(jsonlite); library(openxlsx) })
+repo <- normalizePath(if (file.exists("scripts/05_model_selection.R")) "." else "..")
+fails <- 0
+check <- function(label, ok) { cat(if (isTRUE(ok)) "ok  " else "FAIL", label, "\n"); if (!isTRUE(ok)) fails <<- fails + 1 }
+
+tmp <- Sys.getenv("SELECT_TEST_DIR", file.path(tempdir(), "select_test"))
+unlink(tmp, recursive = TRUE); dir.create(tmp, recursive = TRUE)
+cb <- read_csv(file.path(repo, "config", "codebook_v1.csv"), show_col_types = FALSE)
+codes <- function(f) cb$code[cb$field == f]
+set.seed(9)
+n <- 40
+tg1 <- sample(codes("target"), n, TRUE)
+coding <- data.frame(
+  row = 1:n, id = sprintf("t1_x%02d", 1:n), subreddit = sample(c("antiai", "jobs", "Ohio"), n, TRUE), category = "x",
+  kind = sample(c("post", "comment"), n, TRUE), period = "2025", title = NA, text = paste("AI text number", 1:n),
+  ai_relevant = c(rep("true", n - 4), rep("false", 4)),
+  topic_1 = sample(codes("topic"), n, TRUE), topic_2 = ifelse(runif(n) < 0.3, sample(codes("topic"), n, TRUE), NA),
+  topic_3 = NA, proposed_new_topic = NA, target_1 = tg1, valence_1 = sample(codes("valence"), n, TRUE),
+  target_2 = NA, valence_2 = NA, target_3 = NA, valence_3 = NA, other_name = NA,
+  emotion = sample(codes("emotion"), n, TRUE), emotion_target_1 = tg1, emotion_target_2 = NA,
+  arousal = sample(codes("arousal"), n, TRUE), seeks_information = sample(c("true", "false"), n, TRUE),
+  anti_ai_insult = "false", reasoning = NA)
+coding$title[coding$kind == "post"] <- "A title"
+coding[coding$ai_relevant == "false", c("topic_1", "topic_2", "target_1", "valence_1", "emotion", "emotion_target_1", "arousal")] <- NA
+coding$emotion_target_1[coding$emotion %in% "none"] <- NA
+coded <- file.path(tmp, "hand_coding_coded.xlsx")
+write.xlsx(list(coding = coding), coded)
+
+models <- tibble::tribble(
+  ~model,        ~provider,   ~api_model,         ~input_per_m, ~output_per_m, ~batch_input_per_m, ~batch_output_per_m,
+  "mock-best",   "mock",      "mock-0.95",        2,            10,            1,                  5,
+  "mock-good",   "mock",      "mock-0.7",         0.2,          1,             0.1,                0.5,
+  "mock-poor",   "mock",      "mock-0.2",         0.1,          0.5,           0.05,               0.25,
+  "openai-x",    "openai",    "gpt-6-luna",       0.1,          0.5,           0.05,               0.25,
+  "anthropic-x", "anthropic", "claude-haiku-5-5", 0.1,          0.5,           0.05,               0.25,
+  "gemini-x",    "gemini",    "gemini-2.5-flash-lite", 0.1,     0.4,           0.05,               0.2) |>
+  mutate(reasoning_effort = c("", "", "", "minimal", "", ""), temperature = "", max_tokens = "4000", include = "yes", notes = "")
+write_csv(models, file.path(tmp, "models.csv"))
+cfg <- file.path(tmp, "paths.yaml")
+writeLines(c(sprintf('work_root: "%s"', file.path(tmp, "work")), sprintf('outputs_root: "%s"', file.path(tmp, "outputs")),
+             sprintf('source_root: "%s"', tmp)), cfg)
+run <- function(...) {
+  out <- system2(file.path(R.home("bin"), "Rscript"), c(file.path(repo, "scripts", "05_model_selection.R"), "--config", cfg,
+                 "--coded", coded, "--models", file.path(tmp, "models.csv"), ...), stdout = TRUE, stderr = TRUE, env = "LC_ALL=C.UTF-8")
+  if (!is.null(attr(out, "status"))) { cat(out, sep = "\n"); stop("05_model_selection.R failed") }
+  out
+}
+
+# 1. The requests (dry run): no keys needed, nothing sent
+run("--dry-run")
+dr <- file.path(tmp, "work", "model_selection", "dry_run")
+body <- function(m) fromJSON(paste(readLines(file.path(dr, paste0(m, ".json")))[-1], collapse = "\n"), simplifyVector = FALSE)
+url <- function(m) readLines(file.path(dr, paste0(m, ".json")))[1]
+o <- body("openai-x"); a <- body("anthropic-x"); g <- body("gemini-x")
+check("OpenAI: chat completions, json_schema strict, the codebook schema, reasoning_effort",
+      url("openai-x") == "https://api.openai.com/v1/chat/completions" && o$response_format$type == "json_schema" &&
+        isTRUE(o$response_format$json_schema$strict) && length(o$response_format$json_schema$schema$properties$topics$anyOf[[1]]$properties$labels$items$enum) == 26 &&
+        o$reasoning_effort == "minimal")
+check("OpenAI: system = the prompt, user = the text as JSON",
+      grepl("^You are coding Reddit posts", o$messages[[1]]$content) && fromJSON(o$messages[[2]]$content)$text == "AI text number 1")
+check("numeric bounds removed from the API schema (checked in R instead)", !grepl("minimum|maximum", toJSON(o$response_format)))
+check("Anthropic: output_config.format json_schema, prompt cached",
+      url("anthropic-x") == "https://api.anthropic.com/v1/messages" && a$output_config$format$type == "json_schema" &&
+        a$system[[1]]$cache_control$type == "ephemeral" && !is.null(a$output_config$format$schema$properties$emotion))
+check("Gemini: OpenAI-compatible endpoint, same request", grepl("generativelanguage.googleapis.com/v1beta/openai/chat/completions", url("gemini-x")) &&
+        g$response_format$type == "json_schema")
+check("no API key written anywhere", !any(grepl("Bearer|x-api-key|sk-", unlist(lapply(list.files(dr, full.names = TRUE), readLines)))))
+
+# 2. A run with the mock models
+out <- run("--only", "mock-best", "mock-good", "mock-poor", "--iterations", "2")
+latest <- function() tail(sort(list.dirs(file.path(tmp, "work", "model_selection", "runs"), recursive = FALSE)), 1)
+d <- latest()
+sel <- read_csv(file.path(d, "selection.csv"), show_col_types = FALSE)
+bym <- read_csv(file.path(d, "metrics_by_model.csv"), show_col_types = FALSE)
+pred <- read_csv(file.path(d, "predictions.csv"), show_col_types = FALSE)
+sc <- setNames(sel$score, sel$model)
+check("every text answered, 3 models x 2 runs x 40 texts", nrow(pred) == 240 && all(pred$valid))
+check("scores follow the mocks' accuracy (0.95 > 0.7 > 0.2)", sc[["mock-best"]] > sc[["mock-good"]] && sc[["mock-good"]] > sc[["mock-poor"]])
+check("a perfect answer key scores near 1 (mock-best)", sc[["mock-best"]] > 0.85)
+check("chosen: the cheapest model above 0.6 (mock-good, not the dearer mock-best)",
+      identical(sel$model[sel$chosen], "mock-good") && sel$meets_threshold[sel$model == "mock-best"])
+check("Pareto frontier: mock-good and mock-best on it, mock-poor on it only if cheapest",
+      all(sel$pareto_frontier[sel$model %in% c("mock-good", "mock-best")]))
+check("costs: 6,000 + 400 tokens per text at each model's prices",
+      isTRUE(all.equal(sel$cost_per_text[sel$model == "mock-good"], (6000 * 0.2 + 400 * 1) / 1e6)))
+check("full run projected at batch prices for the cap-1,000 allocation",
+      isTRUE(all.equal(sel$projected_full_run_batch[sel$model == "mock-good"],
+                       sum(read_csv(file.path(repo, "config", "allocation.csv"), show_col_types = FALSE)$n_cap1000) * (6000 * 0.1 + 400 * 0.5) / 1e6)))
+check("metrics: relevance, topics, targets, emotion, valence, arousal, flags",
+      all(c("relevant_mcc", "topics_micro_f1", "topics_macro_f1", "targets_micro_f1", "emotion_kappa", "emotion_targets_micro_f1",
+            "valence_band_exact", "arousal_band_within_one", "seeks_information_f1") %in% names(bym)))
+check("targets copied by every mock: targets F1 = 1", all(abs(bym$targets_micro_f1[bym$model == "mock-best"] - 1) < 1e-9))
+check("consistency across runs reported", file.exists(file.path(d, "consistency.csv")) && file.exists(file.path(d, "pareto.png")))
+
+# 3. Resume: no new calls; rescoring without calls
+raw <- list.files(file.path(tmp, "work", "model_selection", "raw"), "jsonl$", recursive = TRUE, full.names = TRUE)
+lines_before <- sum(vapply(raw, function(f) length(readLines(f)), 0L))
+Sys.sleep(1.1); run("--only", "mock-best", "mock-good", "mock-poor", "--iterations", "2")
+check("rerun: every text already answered, nothing called again", sum(vapply(raw, function(f) length(readLines(f)), 0L)) == lines_before)
+Sys.sleep(1.1); run("--only", "mock-best", "mock-good", "--iterations", "2", "--score-only", "--threshold", "0.9")
+sel2 <- read_csv(file.path(latest(), "selection.csv"), show_col_types = FALSE)
+check("--score-only with another threshold: mock-best chosen at 0.9", identical(sel2$model[sel2$chosen], "mock-best"))
+
+cat(if (fails) sprintf("%d test(s) failed\n", fails) else "All tests passed.\n")
+quit(status = if (fails) 1 else 0)
