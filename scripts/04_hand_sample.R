@@ -35,10 +35,10 @@
 # Coding columns (codebook v1, docs/LLM_Prompt_v1.md; the model's JSON fields in brackets):
 #   ai_relevant (ai_relevant.value): true / false
 #   topic_1-3 (topics.labels): topic codes; proposed_new_topic: only if no topic fits
-#   target_1-3 with valence_1-3 (targets[].target, .valence): valence toward that target, very low ... very high
+#   target_1-3 with valence_1-3 (targets[].target, .valence): valence toward that target, very negative ... very positive
 #   other_name (targets[].other_name): the name for a target coded "other"
 #   emotion (emotion.label), emotion_target_1-2 (emotion.targets): the dominant emotion and who it is aimed at
-#   arousal (arousal.value): very low ... very high
+#   arousal (arousal.value): very low, low, moderate, high, very high
 #   seeks_information, anti_ai_insult (flags): true / false
 #   reasoning: optional, one column
 # The model's numeric valence (-1 to 1) and arousal (0 to 100) are compared in five bands (config/codebook_v1.csv).
@@ -227,11 +227,11 @@ sheet <- sample[info_cols]
 for (c_ in coding_cols) sheet[[c_]] <- NA_character_
 
 lists <- list(true_false = c("true", "false"), topic = codes("topic"), target = codes("target"),
-              emotion = codes("emotion"), scale = codes("valence"))
+              emotion = codes("emotion"), valence = codes("valence"), arousal = codes("arousal"))
 list_col <- c(ai_relevant = "true_false", topic_1 = "topic", topic_2 = "topic", topic_3 = "topic",
               target_1 = "target", target_2 = "target", target_3 = "target",
-              valence_1 = "scale", valence_2 = "scale", valence_3 = "scale", emotion = "emotion",
-              emotion_target_1 = "target", emotion_target_2 = "target", arousal = "scale",
+              valence_1 = "valence", valence_2 = "valence", valence_3 = "valence", emotion = "emotion",
+              emotion_target_1 = "target", emotion_target_2 = "target", arousal = "arousal",
               seeks_information = "true_false", anti_ai_insult = "true_false")
 
 instructions <- tibble(`How to code` = c(
@@ -240,10 +240,10 @@ instructions <- tibble(`How to code` = c(
   "Sarcasm and irony: code what the writer means. A quote shared without comment: the poster shares its views.",
   "ai_relevant: false if the text is not about AI; then leave the other columns blank.",
   "topic_1-3: every topic central to the text (one is usual). proposed_new_topic: 2-5 words, only if no topic fits.",
-  "target_1-3: each entity the text evaluates (not entities merely mentioned). valence_1-3: the evaluation of that target, very low (strongly negative) to very high (strongly positive).",
+  "target_1-3: each entity the text evaluates (not entities merely mentioned). valence_1-3: the evaluation of that target, very negative to very positive (neutral: neither, or both in balance).",
   "other_name: the name of any target coded 'other' (several: separate with ;).",
   "emotion: the single dominant emotion; emotion_target_1-2: who or what it is aimed at (must be among target_1-3). none: no emotion, no emotion target.",
-  "arousal: how activated the text is, very low (calm, flat) to very high (furious, ecstatic, alarmed). With emotion none, very low.",
+  "arousal: how activated the text is, very low (calm, flat) to very high (furious, ecstatic, alarmed); moderate in the middle. Rate it from the text, separately from the emotion: a text with no discrete emotion can still be agitated or emphatic.",
   "seeks_information: asks a question or for help. anti_ai_insult: an insult specific to AI or AI users (clanker, AI bros), not general insults.",
   "reasoning: optional, one or two sentences on any hard call.",
   "Dropdowns hold the allowed codes; the codebook sheet describes each one."))

@@ -100,6 +100,11 @@ sheet_xml <- paste(readLines(file.path(tmpx, "xl", "worksheets", "sheet1.xml"), 
 # lists on another sheet are stored in Excel's extension format (x14), which rejects values not in the list
 check("16 dropdown columns in the coding sheet", lengths(regmatches(sheet_xml, gregexpr("<x14:dataValidation type=\"list\"", sheet_xml))) == 16 &&
         grepl("showErrorMessage=\"1\"", sheet_xml))
+lists_sheet <- openxlsx::read.xlsx(xl, sheet = "lists")
+check("valence and arousal dropdowns: their own five labels",
+      identical(na.omit(lists_sheet$valence)[1:5], c("very negative", "negative", "neutral", "positive", "very positive")) &&
+        identical(na.omit(lists_sheet$arousal)[1:5], c("very low", "low", "moderate", "high", "very high")) &&
+        grepl("'lists'!\\$E\\$2:\\$E\\$6", sheet_xml) && grepl("'lists'!\\$F\\$2:\\$F\\$6", sheet_xml))
 cb <- openxlsx::read.xlsx(xl, sheet = "codebook")
 check("codebook sheet: 26 topics, 12 targets, 11 emotions", sum(cb$field == "topic") == 26 && sum(cb$field == "target") == 12 &&
         sum(cb$field == "emotion") == 11)

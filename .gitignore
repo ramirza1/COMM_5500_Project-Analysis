@@ -36,3 +36,6 @@ API_Keys.txt
 *API_Keys*
 .Renviron
 !docs/API_Keys.example.txt
+
+# Backups of hand-coded workbooks (data: never in Git)
+docs/backups/

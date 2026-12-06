@@ -46,7 +46,9 @@
 #                        gets no labels there, which counts as misses.
 #   emotion              accuracy, macro-F1, Cohen's kappa; emotion targets micro-F1
 #   valence, arousal     the model's number in the hand codes' five bands (config/codebook_v1.csv): exact band and
-#                        within one band (valence on targets both coded)
+#                        within one band (valence on targets both coded). Valence very negative ... very positive,
+#                        arousal very low, low, moderate, high, very high; the pre-6 Dec labels (very low ... very
+#                        high, neutral in the middle, on both scales) are still read
 #   flags                F1 for seeks_information and anti_ai_insult
 #   score                the mean of --score's metrics (default topics, targets and emotion), averaged over runs
 # Consistency: share of texts given the same emotion (and the same topics) in every run of a model.
@@ -121,9 +123,18 @@ if (length(only)) models <- filter(models, model %in% only)
 if (!nrow(models)) stop("No models to run (check --only and the include column)")
 
 codebook <- read_csv(file.path(repo, "config", "codebook_v1.csv"), show_col_types = FALSE)
-BANDS <- codebook$code[codebook$field == "valence"]                     # very low ... very high
-val_band <- function(v) as.character(cut(v, c(-Inf, -0.6, -0.2, 0.2, 0.6, Inf), labels = BANDS, right = FALSE))
-aro_band <- function(a) as.character(cut(a, c(-Inf, 20, 40, 60, 80, Inf), labels = BANDS, right = FALSE))
+VAL_BANDS <- codebook$code[codebook$field == "valence"]                 # very negative ... very positive
+ARO_BANDS <- codebook$code[codebook$field == "arousal"]                 # very low, low, moderate, high, very high
+OLD_BANDS <- c(`very low` = 1, low = 2, neutral = 3, high = 4, `very high` = 5)   # both scales' labels before 6 Dec
+norm_band <- function(x, bands, what) {      # hand codes in either the current or the pre-6 Dec labels -> current
+  x <- tolower(trimws(as.character(x))); i <- match(x, bands)
+  old <- is.na(i) & x %in% names(OLD_BANDS); i[old] <- OLD_BANDS[x[old]]
+  bad <- unique(x[is.na(i) & !is.na(x) & nzchar(x)])
+  if (length(bad)) warning(what, ": label(s) not in the codebook, left out: ", paste(bad, collapse = ", "), call. = FALSE)
+  bands[i]
+}
+val_band <- function(v) as.character(cut(v, c(-Inf, -0.6, -0.2, 0.2, 0.6, Inf), labels = VAL_BANDS, right = FALSE))
+aro_band <- function(a) as.character(cut(a, c(-Inf, 20, 40, 60, 80, Inf), labels = ARO_BANDS, right = FALSE))
 
 full_n <- as.numeric(opt("full-n", sum(read_csv(file.path(repo, "config", "allocation.csv"), show_col_types = FALSE)$n_cap1000)))
 
@@ -146,10 +157,10 @@ gold <- tibble(
   targets = codes_of(sheet, paste0("target_", 1:3)),
   valence = lapply(seq_len(nrow(sheet)), function(i) {
     t <- unlist(sheet[i, paste0("target_", 1:3)]); v <- unlist(sheet[i, paste0("valence_", 1:3)])
-    ok <- !is.na(t) & !is.na(v); setNames(as.character(v[ok]), t[ok])
+    ok <- !is.na(t) & !is.na(v); setNames(norm_band(v[ok], VAL_BANDS, "valence"), t[ok])
   }),
   emotion = sheet$emotion, emotion_targets = codes_of(sheet, paste0("emotion_target_", 1:2)),
-  arousal = sheet$arousal, seeks_information = tf(sheet$seeks_information), anti_ai_insult = tf(sheet$anti_ai_insult))
+  arousal = norm_band(sheet$arousal, ARO_BANDS, "arousal"), seeks_information = tf(sheet$seeks_information), anti_ai_insult = tf(sheet$anti_ai_insult))
 items <- tibble(id = all_rows$id, subreddit = all_rows$subreddit, kind = all_rows$kind, title = all_rows$title,
                 text = all_rows$text)                            # every text in the file is sent, coded or not
 cat(sprintf("%d texts (%d hand-coded, %d about AI); %d models x %d runs; prompt version %s\n", nrow(items), nrow(gold),
@@ -247,15 +258,15 @@ read_raw <- function(f) {
 mock_response <- function(m, it, k) {
   q <- as.numeric(sub("^mock-", "", m$api_model)); g <- gold[gold$id == it$id, ]
   if (!nrow(g)) g <- tibble(relevant = TRUE, topics = list("ai_art"), targets = list("ai_technology"),
-                            valence = list(c(ai_technology = "low")), emotion = "anger",
+                            valence = list(c(ai_technology = "negative")), emotion = "anger",
                             emotion_targets = list("ai_technology"), arousal = "high",
                             seeks_information = FALSE, anti_ai_insult = FALSE)      # no hand codes yet
   set.seed(sum(utf8ToInt(paste(m$model, it$id, k))))
   pick <- function(right, wrong) if (runif(1) < q) right else wrong
   tg <- if (length(g$targets[[1]])) g$targets[[1]] else character()
   vb <- g$valence[[1]]
-  mid <- c(`very low` = -0.8, low = -0.4, neutral = 0, high = 0.4, `very high` = 0.8)
-  ab <- c(`very low` = 10, low = 30, neutral = 50, high = 70, `very high` = 90)
+  mid <- setNames(c(-0.8, -0.4, 0, 0.4, 0.8), VAL_BANDS)
+  ab <- setNames(c(10, 30, 50, 70, 90), ARO_BANDS)
   out <- list(
     ai_relevant = list(reasoning = "mock", value = pick(g$relevant, !g$relevant)),
     topics = list(reasoning = "mock", labels = as.list(pick(g$topics[[1]], "education")), proposed_new_topic = NULL),
@@ -376,9 +387,9 @@ mcc <- function(a, b) {
 }
 bin_f1 <- function(a, b) { ok <- !is.na(a) & !is.na(b); set_f1(lapply(a[ok], function(x) if (x) "y" else character()),
                                                                 lapply(b[ok], function(x) if (x) "y" else character())) }
-band_agree <- function(g, p, within = 0) {
+band_agree <- function(g, p, bands, within = 0) {
   ok <- !is.na(g) & !is.na(p); if (!any(ok)) return(NA_real_)
-  mean(abs(match(g[ok], BANDS) - match(p[ok], BANDS)) <= within)
+  mean(abs(match(g[ok], bands) - match(p[ok], bands)) <= within)
 }
 
 score_run <- function(d) {
@@ -405,10 +416,10 @@ score_run <- function(d) {
     emotion_kappa = kappa(d$emotion[rel], em[rel]),
     emotion_targets_micro_f1 = set_f1(d$emotion_targets[rel], et[rel]),
     valence_pairs = if (is.null(vpairs)) 0L else nrow(vpairs),
-    valence_band_exact = if (is.null(vpairs)) NA_real_ else band_agree(vpairs$g, vpairs$p),
-    valence_band_within_one = if (is.null(vpairs)) NA_real_ else band_agree(vpairs$g, vpairs$p, 1),
-    arousal_band_exact = band_agree(d$arousal[rel], d$arousal_m[rel]),
-    arousal_band_within_one = band_agree(d$arousal[rel], d$arousal_m[rel], 1),
+    valence_band_exact = if (is.null(vpairs)) NA_real_ else band_agree(vpairs$g, vpairs$p, VAL_BANDS),
+    valence_band_within_one = if (is.null(vpairs)) NA_real_ else band_agree(vpairs$g, vpairs$p, VAL_BANDS, 1),
+    arousal_band_exact = band_agree(d$arousal[rel], d$arousal_m[rel], ARO_BANDS),
+    arousal_band_within_one = band_agree(d$arousal[rel], d$arousal_m[rel], ARO_BANDS, 1),
     seeks_information_f1 = bin_f1(d$seeks_information[rel], d$seeks_information_m[rel]),
     anti_ai_insult_f1 = bin_f1(d$anti_ai_insult[rel], d$anti_ai_insult_m[rel]),
     input_tokens = sum(d$input_tokens, na.rm = TRUE), output_tokens = sum(d$output_tokens, na.rm = TRUE),

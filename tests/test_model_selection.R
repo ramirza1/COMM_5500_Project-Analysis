@@ -127,5 +127,26 @@ sel3 <- read_csv(file.path(latest(), "selection.csv"), show_col_types = FALSE)
 check("after coding: --score-only scores the saved responses, no new calls",
       identical(sel3$model, "mock-new") && sum(vapply(raw_new, function(f) length(readLines(f)), 0L)) == n_before)
 
+# 5. Hand codes in the pre-6 Dec band labels (very low ... very high, neutral in the middle) score the same
+old <- coding
+old$valence_1 <- c(`very negative` = "very low", negative = "low", neutral = "neutral", positive = "high",
+                   `very positive` = "very high")[coding$valence_1]
+old$arousal[old$arousal %in% "moderate"] <- "neutral"
+coded_old <- file.path(tmp, "hand_coding_old_labels.xlsx"); write.xlsx(list(coding = old), coded_old)
+Sys.sleep(1.1)
+run_sample("--coded", coded, "--models", file.path(tmp, "models.csv"), "--only", "mock-good", "--iterations", "2", "--score-only")
+m_new <- read_csv(file.path(latest(), "metrics_by_model.csv"), show_col_types = FALSE)
+Sys.sleep(1.1)
+out_old <- run_sample("--coded", coded_old, "--models", file.path(tmp, "models.csv"), "--only", "mock-good", "--iterations", "2", "--score-only")
+m_old <- read_csv(file.path(latest(), "metrics_by_model.csv"), show_col_types = FALSE)
+cols <- c("valence_band_exact", "valence_band_within_one", "arousal_band_exact", "arousal_band_within_one")
+check("old and new band labels give the same valence and arousal agreement, without warnings",
+      isTRUE(all.equal(m_new[cols], m_old[cols])) && all(!is.na(unlist(m_new[cols]))) && !any(grepl("not in the codebook", out_old)))
+bad <- coding; bad$arousal[1:2] <- "medium"
+coded_bad <- file.path(tmp, "hand_coding_bad.xlsx"); write.xlsx(list(coding = bad), coded_bad)
+Sys.sleep(1.1)
+out_bad <- run_sample("--coded", coded_bad, "--models", file.path(tmp, "models.csv"), "--only", "mock-good", "--iterations", "2", "--score-only")
+check("an unknown band label is named in a warning", any(grepl("arousal: label\\(s\\) not in the codebook, left out: medium", out_bad)))
+
 cat(if (fails) sprintf("%d test(s) failed\n", fails) else "All tests passed.\n")
 quit(status = if (fails) 1 else 0)
