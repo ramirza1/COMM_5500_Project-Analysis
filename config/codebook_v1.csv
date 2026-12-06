@@ -48,13 +48,13 @@ emotion,optimism,Optimism,,hope or confidence about the future
 emotion,relief,Relief,,release from worry or threat
 emotion,amusement,Amusement,,"finding something funny, including mocking laughter"
 emotion,none,None,,no emotion expressed (purely informational). The targets list is empty.
-valence,very low,very low,,model valence from -1.0 to -0.6
-valence,low,low,,model valence from -0.6 to -0.2
+valence,very negative,very negative,,model valence from -1.0 to -0.6
+valence,negative,negative,,model valence from -0.6 to -0.2
 valence,neutral,neutral,,model valence from -0.2 to 0.2
-valence,high,high,,model valence from 0.2 to 0.6
-valence,very high,very high,,model valence from 0.6 to 1.0
+valence,positive,positive,,model valence from 0.2 to 0.6
+valence,very positive,very positive,,model valence from 0.6 to 1.0
 arousal,very low,very low,,model arousal from 0 to 20
 arousal,low,low,,model arousal from 20 to 40
-arousal,neutral,neutral,,model arousal from 40 to 60
+arousal,moderate,moderate,,model arousal from 40 to 60
 arousal,high,high,,model arousal from 60 to 80
 arousal,very high,very high,,model arousal from 80 to 100
