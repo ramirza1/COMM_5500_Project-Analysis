@@ -5,13 +5,13 @@
 3) Create and run emotion classification scripts (these will run in the background) - make sure comparisons to the LLM classification models and hand-coding are included in the script 
 4) Compile charts + tables for the writeup 
 
+1) **Interpreting results from the topic and emotion classification**
 
+Almost everything ran successfully last night. We ran the claude-haiku-5-5 model at the cost of $105.80. The model successfully procssed 150,880 pieces of content, with 28 failing, so I reran those, and a third run since two remaining texts failed after the second run. After the third run, one text remains. Let's just leave this one as it is miniscule as a proportion of the whole analysis. 
 
-**Interpreting results from the topic and emotion classification**
+First things first, BACKUP THE RESULTS! This is an expensive set of work, so we should backup the "outputs\full_run\claude-haiku-5-5_v2_no_reasoning" in two places - my documents folder and my external hard drive. 
 
-Almost everything ran successfully last night. We ran the claude-haiku-5-5 model at the cost of $105.80. The model successfully procssed 150,880 pieces of content, with 28 failing, so I reran those, and a third run since two remaining texts failed after the third run. 
-
-First, let's run some validation checks to make sure the data looks sensible. The summary data is at "...COMM_5500_Project Analysis\outputs\full_run\claude-haiku-5-5_v2_no_reasoning\classifications.csv" and "...COMM_5500_Project Analysis\outputs\full_run\CLAUDE~1\CLASSI~1.PAR". We have raw data by batch at "...full_run\responses\". Things that would be helpful to audit would be:
+Next, let's run some validation checks to make sure the data looks sensible. The summary data is at "...COMM_5500_Project Analysis\outputs\full_run\claude-haiku-5-5_v2_no_reasoning\classifications.csv" and "...COMM_5500_Project Analysis\outputs\full_run\CLAUDE~1\CLASSI~1.PAR". We have raw data by batch at "...full_run\responses\". Things that would be helpful to audit would be:
 
 - Number of texts in the dataset (should be 150,908 upon completion, with unique text IDs)
 - Number of texts by subreddit - should match sampling allocations
@@ -63,6 +63,10 @@ We want to answer the following overarching questions:
 - What are expressed sentiments toward AI, and how emotionally activated is the discourse? (valence and arousal)
 - What emotions are being expressed, and towards whom?
 
+Weighting
+
+- Weight the data based on inverse sampling probabilities (i.e., data proportions should reflect the population subreddit sizes and eligible texts across time, not the drawn sample)
+
 Topical Analysis
 
 - Overall topic prevalence 
@@ -103,4 +107,64 @@ Discrete emotions
 - Discrete emotions by target, 2026
 
 NOTE - express emotions as a % of AI-relevant posts
+
+Topics and emotions
+
+- Mean arousal by topic
+- Mean valence towards AI technology by topic
+- Dominant emotion by topic
+
+2) **Migrate descriptive statistics from ai-politicization folder**
+
+Script "07_figures.R" in the main folder will have all the descriptive analysis we need outside of the project, with the exception of flairs for r/antiai, which is in the section "11_network_figures.R".
+
+I will migrate over the relevant pieces of these scripts.
+
+3) **Create and run emotion classification scripts (these will run in the background) - make sure comparisons to the LLM classification models and hand-coding are included in the script** 
+
+Create a validation script in line with "05_model_selection.R" that runs the following open-source discrete emotions (GoEmotions, Demszky et al., 2020) and arousal-valence classification (edsi-umd/PERT-EmoPair on HuggingFace) models. Apply to the n=150 to compare with the other models, and then also draw a larger sample of 2,000 from the full 158k run. These runs provide convergent validity to complement the model selection and gold standard hand-coding. 
+
+GoEmotions has 27 emotions, so we will need to map to the 11 from our own codebook:
+
+"anger" -> "anger"
+"annoyance" -> "anger" (likely accompanied by lower arousal and more moderate valence relative to anger)
+"disapproval" -> "disappointment" (more moderated arousal-valence)
+"disgust" -> "disgust"
+"fear" -> "fear"
+"nervousness" -> "nervousness" (moderated arousal-valence)
+"sadness' -> "sadness"
+"grief" -> "sadness" (accentuated arousal-valence)
+"remorse" -> "sadness" (directed target is "self")
+"embarrassment" -> none (no clean code from my codebook - this is a shortcoming)
+"disappointment" -> "disappointment"
+"joy" -> "joy" 
+"pride" -> "joy" (if classification repeated, this should be made explicit in future iterations of the codebook)
+"gratitude" -> "joy" (if classification repeated, this should be made explicit in future iterations of the codebook)
+"admiration" -> "none" (likely captured in positive valence towards target)
+"love" -> "none" (likely captured in very positive valence towards target)
+"approval" -> "none" (likely captured in positive valence towards target)
+"caring' -> "none" (this doesn't seem like an emotion)
+"excitement" -> "excitement"
+"optimism" -> "optimism"
+"relief" -> "relief"
+"amusement" -> "amusement"
+"surprise" -> none (no clean code from my codebook - this is a shortcoming)
+"realization" -> none (this doesn't seem like an emotion, but a cognitive process) 
+"confusion" -> none (this doesn't seem like an emotion, but a cognitive process) 
+"curiosity" -> none (this doesn't seem like an emotion, but a cognitive process; also cpatured by seeks_information flag)
+"neutral" -> none (neutral is not an emotion) 
+
+NOTE - The GoEmotions classifier is much more detailed, which provides richer classifications, but also greater potential noise and lower confidence given the sample size. Worth noting in limitations our overall set of classifications is more suited to the analysis, while also acknowledging a couple of the limitations (e.g., no surprise, pride, or embarrassment). 
+
+NOTE - GoEmotions provides a score for each of is emotions on very piece of text. Take the strongest label from the set of 27 as given, and then map it to my set of 11 as above. 
+
+4) **Compile charts + tables for the writeup**
+
+Completing all the analysis above will produce an extensive set of charts and tables, which will be instructive for my research, but not all fit into the paper. As I'm outlining the writeup, I will finalize the charts and tables I want to include. Some of these may involve re-shaping existing materials (e.g., side by sides of different topic modelling approaches, comparing r/antiai generated topics vs the flairs), but I will hold off on this until I complete the writeup.
+
+5) **Final cleaning and checks post writeup**
+
+- Run through and clean up all scripts. For instance, I will write up a document that explains the function of every script, and archive extraneous scripts or data. 
+- Migrate materials to overleaf. This should include the github folder, core exhibits, Zotero references. I've adjusted the gitignore to make an exception for image files for instance. 
+
 
