@@ -25,14 +25,18 @@
 #          --threshold <score> (default 0.6), --score <metrics, comma-separated> (default
 #          topics_micro_f1,targets_micro_f1,emotion_macro_f1), --concurrency <requests at a time> (default 8),
 #          --max-items <n> (first n coded texts), --full-n <texts in the full run> (default: the cap-1,000 allocation),
-#          --score-only (no API calls: score what is saved), --dry-run (write each model's request, send nothing)
+#          --score-only (no API calls: score what is saved), --dry-run (write each model's request, send nothing),
+#          --codebook <v1|v2> (default v1: the prompt, schema and codebook of that version), --no-reasoning (the
+#          version's prompt and schema without reasoning fields, as the full run 07 uses them), --label <name> (added
+#          to the run folder's name). 06_model_selection_round_2.R runs this script with --codebook v2
 #
 # API keys: docs/API_Keys.txt, one KEY=value line per provider (OPENAI_API_KEY, ANTHROPIC_API_KEY, GEMINI_API_KEY).
 # Git ignores it. The first run that calls a model copies docs/API_Keys.example.txt there and stops, so you can fill
 # in the placeholders. Keys already set in the environment are used if the file has none. Never printed or saved.
 #
-# Requests: system message = docs/LLM_Prompt_v1.md; user message = the text as JSON ({"subreddit", "kind", "title",
-# "text"}, as the prompt's examples show); structured output = config/llm_schema_v1.json (numeric bounds removed for
+# Requests (scripts/llm.R, shared with 07): system message = docs/LLM_Prompt_<codebook>.md; user message = the text as
+# JSON ({"subreddit", "kind", "title", "text"}, as the prompt's examples show); structured output =
+# config/llm_schema_<codebook>.json (numeric bounds removed for
 # the API and checked here instead). OpenAI: chat completions with response_format json_schema. Gemini: its
 # OpenAI-compatible endpoint, same request. Anthropic: messages with output_config.format json_schema, the prompt
 # cached. reasoning_effort and temperature per model in config/llm_models.csv (blank = the provider's default).
@@ -86,7 +90,7 @@ flag <- function(name) paste0("--", name) %in% args
 source_helpers <- function() {
   f <- sub("--file=", "", grep("--file=", commandArgs(FALSE), value = TRUE))
   here <- if (length(f)) dirname(f[1]) else if (file.exists("scripts/helpers.R")) "scripts" else "."
-  source(file.path(here, "helpers.R"))
+  source(file.path(here, "helpers.R")); source(file.path(here, "llm.R"))
 }
 source_helpers()
 repo <- find_repo("05_model_selection.R")
@@ -104,19 +108,14 @@ score_metrics <- strsplit(opt("score", "topics_micro_f1,targets_micro_f1,emotion
 concurrency <- as.integer(opt("concurrency", "8"))
 max_items <- as.integer(opt("max-items", "0"))
 score_only <- flag("score-only")
+codebook_version <- opt("codebook", "v1")
+run_label <- opt("label", NULL)
 started <- Sys.time()
 
 # --------------------------------------------------------------------------- the prompt, schema, models, codebook
 
-prompt <- paste(readLines(file.path(repo, "docs", "LLM_Prompt_v1.md"), warn = FALSE, encoding = "UTF-8"), collapse = "\n")
-schema_full <- fromJSON(file.path(repo, "config", "llm_schema_v1.json"), simplifyVector = FALSE)
-strip_bounds <- function(x) {                 # numeric bounds are checked here (not every provider accepts them)
-  if (is.list(x)) { x <- x[!names2(x) %in% c("minimum", "maximum")]; lapply(x, strip_bounds) } else x
-}
-names2 <- function(x) if (is.null(names(x))) rep("", length(x)) else names(x)
-schema_api <- strip_bounds(schema_full$schema)
-schema_json <- structure(as.character(toJSON(schema_api, auto_unbox = TRUE, null = "null")), class = "json")
-prompt_version <- substr(as.character(openssl::md5(paste(prompt, schema_json))), 1, 10)
+spec <- load_coding_spec(repo, codebook_version, reasoning = !flag("no-reasoning"))     # scripts/llm.R
+prompt_version <- spec$prompt_version
 
 models <- read_csv(opt("models", file.path(repo, "config", "llm_models.csv")), col_types = cols(.default = "c"),
                    na = character()) |>
@@ -126,7 +125,7 @@ only <- opt("only", NULL, multi = TRUE)
 if (length(only)) models <- filter(models, model %in% only)
 if (!nrow(models)) stop("No models to run (check --only and the include column)")
 
-codebook <- read_csv(file.path(repo, "config", "codebook_v1.csv"), show_col_types = FALSE)
+codebook <- read_csv(file.path(repo, spec$codebook_file), show_col_types = FALSE)
 VAL_BANDS <- codebook$code[codebook$field == "valence"]                 # very negative ... very positive
 ARO_BANDS <- codebook$code[codebook$field == "arousal"]                 # very low, low, moderate, high, very high
 OLD_BANDS <- c(`very low` = 1, low = 2, neutral = 3, high = 4, `very high` = 5)   # both scales' labels before 6 Dec
@@ -167,89 +166,20 @@ gold <- tibble(
   arousal = norm_band(sheet$arousal, ARO_BANDS, "arousal"), seeks_information = tf(sheet$seeks_information), anti_ai_insult = tf(sheet$anti_ai_insult))
 items <- tibble(id = all_rows$id, subreddit = all_rows$subreddit, kind = all_rows$kind, title = all_rows$title,
                 text = all_rows$text)                            # every text in the file is sent, coded or not
-cat(sprintf("%d texts (%d hand-coded, %d about AI); %d models x %d runs; prompt version %s\n", nrow(items), nrow(gold),
-            sum(gold$relevant), nrow(models), iterations, prompt_version))
+cat(sprintf("%d texts (%d hand-coded, %d about AI); %d models x %d runs; codebook %s%s; prompt version %s\n", nrow(items),
+            nrow(gold), sum(gold$relevant), nrow(models), iterations, codebook_version,
+            if (spec$reasoning) "" else " without reasoning", prompt_version))
+# Hand codes that are not codes of this codebook (e.g. a v1 code left in a v2 workbook) can never be matched
+known <- codebook$code[codebook$field %in% c("topic", "target", "emotion")]
+used <- c(unlist(gold$topics), unlist(gold$targets), unlist(gold$emotion_targets), gold$emotion)
+unknown <- sort(table(used[!is.na(used) & !used %in% known]), decreasing = TRUE)
+if (length(unknown)) cat(sprintf("Note: hand codes not in %s (no model can match them): %s\n", spec$codebook_file,
+                                 paste(sprintf("%s (%d)", names(unknown), unknown), collapse = ", ")))
 
 # --------------------------------------------------------------------------- requests
 
-user_message <- function(it) as.character(toJSON(list(subreddit = it$subreddit, kind = it$kind,
-                                                      title = if (is.na(it$title)) NULL else it$title,
-                                                      text = it$text), auto_unbox = TRUE, null = "null"))
-keys_file <- file.path(repo, "docs", "API_Keys.txt")
-keys_loaded <- FALSE
-key_of <- function(provider) {                 # read docs/API_Keys.txt once, when a model is first called
-  if (!keys_loaded) {
-    if (!file.exists(keys_file)) {
-      file.copy(file.path(repo, "docs", "API_Keys.example.txt"), keys_file)
-      stop("Created ", keys_file, " with placeholders: put your API keys in it (Git ignores it), then run again.")
-    }
-    readRenviron(keys_file)
-    keys_loaded <<- TRUE
-  }
-  var <- switch(provider, openai = "OPENAI_API_KEY", anthropic = "ANTHROPIC_API_KEY", gemini = "GEMINI_API_KEY")
-  k <- Sys.getenv(var)
-  if (!nzchar(k) || grepl("^your-.*-here$", k)) stop("No ", var, " yet: replace its placeholder in ", keys_file)
-  k
-}
-build_body <- function(m, it) {
-  if (m$provider %in% c("openai", "gemini")) {
-    url <- if (m$provider == "openai") "https://api.openai.com/v1/chat/completions" else
-      "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
-    body <- list(model = m$api_model,
-                 messages = list(list(role = "system", content = prompt), list(role = "user", content = user_message(it))),
-                 response_format = list(type = "json_schema",
-                                        json_schema = list(name = schema_full$name, strict = TRUE, schema = schema_json)),
-                 max_completion_tokens = as.integer(m$max_tokens))
-    if (nzchar(m$reasoning_effort)) body$reasoning_effort <- m$reasoning_effort
-  } else if (m$provider == "anthropic") {
-    url <- "https://api.anthropic.com/v1/messages"
-    body <- list(model = m$api_model, max_tokens = as.integer(m$max_tokens),
-                 system = list(list(type = "text", text = prompt, cache_control = list(type = "ephemeral"))),
-                 messages = list(list(role = "user", content = user_message(it))),
-                 output_config = list(format = list(type = "json_schema", schema = schema_json)))
-    if (nzchar(m$reasoning_effort)) body$output_config$effort <- m$reasoning_effort
-  } else stop("Unknown provider: ", m$provider)
-  if (nzchar(m$temperature)) body$temperature <- as.numeric(m$temperature)
-  list(url = url, body = body)
-}
-build_request <- function(m, it) {
-  b <- build_body(m, it)
-  req <- request(b$url)
-  req <- if (m$provider == "anthropic") req_headers(req, `x-api-key` = key_of("anthropic"), `anthropic-version` = "2023-06-01")
-         else req_auth_bearer_token(req, key_of(m$provider))
-  req |>
-    req_body_json(b$body, auto_unbox = TRUE, null = "null", json_verbatim = TRUE) |>
-    req_timeout(300) |>
-    req_retry(max_tries = 5, retry_on_failure = TRUE, backoff = function(i) min(60, 5 * 2^(i - 1)),
-              is_transient = function(resp) resp_status(resp) %in% c(408, 429, 500, 502, 503, 504, 529)) |>
-    req_error(is_error = function(resp) FALSE)                    # keep error responses, to save and report them
-}
-
-# One saved record per response: the JSON text the model returned, tokens, and any error
-read_response <- function(m, resp) {
-  if (inherits(resp, "error")) return(list(ok = FALSE, error = conditionMessage(resp)))
-  st <- resp_status(resp)
-  b <- tryCatch(resp_body_json(resp), error = function(e) NULL)
-  if (st >= 400 || is.null(b)) {
-    msg <- if (!is.null(b$error$message)) b$error$message else paste("HTTP", st)
-    return(list(ok = FALSE, status = st, error = msg))
-  }
-  if (m$provider == "anthropic") {
-    txt <- paste(vapply(Filter(function(x) identical(x$type, "text"), b$content), function(x) x$text, ""), collapse = "")
-    u <- b$usage
-    inp <- sum(unlist(u[c("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")]), na.rm = TRUE)
-    list(ok = TRUE, status = st, content = txt, stop = b$stop_reason, input_tokens = inp,
-         cached_tokens = if (is.null(u$cache_read_input_tokens)) 0 else u$cache_read_input_tokens,
-         output_tokens = u$output_tokens, reasoning_tokens = NA)
-  } else {
-    ch <- b$choices[[1]]; u <- b$usage
-    list(ok = TRUE, status = st, content = if (is.null(ch$message$content)) "" else ch$message$content,
-         stop = ch$finish_reason, refusal = ch$message$refusal, input_tokens = u$prompt_tokens,
-         cached_tokens = if (is.null(u$prompt_tokens_details$cached_tokens)) 0 else u$prompt_tokens_details$cached_tokens,
-         output_tokens = u$completion_tokens,
-         reasoning_tokens = if (is.null(u$completion_tokens_details$reasoning_tokens)) NA else u$completion_tokens_details$reasoning_tokens)
-  }
-}
+client <- make_llm_client(repo, spec)                           # scripts/llm.R: the same calls as 07's full run
+build_body <- client$build_body; build_request <- client$build_request; read_response <- client$read_response
 
 raw_dir <- file.path(ms_root, "raw", prompt_version)
 # Until 6 Dec responses were saved under <work_root>/model_selection/raw/: copy any missing here (originals kept), so
@@ -506,7 +436,7 @@ sel <- left_join(sel, consistency |> select(model, same_emotion_every_run, same_
 
 # --------------------------------------------------------------------------- write
 
-run_dir <- file.path(ms_root, format(started, "%Y%m%d_%H%M%S"))
+run_dir <- file.path(ms_root, paste0(format(started, "%Y%m%d_%H%M%S"), if (!is.null(run_label)) paste0("_", run_label)))
 dir.create(run_dir, recursive = TRUE)
 flat <- function(v) vapply(v, function(x) paste(x, collapse = "; "), "")
 write_csv(pred |> mutate(across(c(topics_m, targets_m, emotion_targets_m), flat),
@@ -536,7 +466,8 @@ ggsave(file.path(run_dir, "pareto.png"), p, width = 9, height = 6, dpi = 150)
 write_json(list(run = basename(run_dir), started = format(started, "%Y-%m-%dT%H:%M:%S"),
                 finished = format(Sys.time(), "%Y-%m-%dT%H:%M:%S"), command = c("05_model_selection.R", args),
                 coded_file = coded_path, texts = nrow(gold), texts_about_ai = sum(gold$relevant), iterations = iterations,
-                models = models$model, prompt = "docs/LLM_Prompt_v1.md", schema = "config/llm_schema_v1.json",
+                models = models$model, codebook = spec$codebook_file, prompt = spec$prompt_file, schema = spec$schema_file,
+                reasoning = spec$reasoning,
                 prompt_version = prompt_version, score = score_metrics, threshold = threshold, full_n = full_n,
                 chosen = chosen %||% NA), file.path(run_dir, "run_info.json"), auto_unbox = TRUE, pretty = TRUE)
 

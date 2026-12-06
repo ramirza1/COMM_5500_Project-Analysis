@@ -7,6 +7,9 @@
 # Options: --config <paths.yaml>, --n <texts> (default 150), --cap 400|1000 (default 1000), --seed (default 20261205),
 #          --allocation <csv> (default config/allocation.csv),
 #          --exclude-ids <csv with an id column> (texts already coded, e.g. an earlier round), --label <name>,
+#          --codebook <v1|v2> (default v2: the dropdowns, codebook sheet and instructions of that version),
+#          --blank-from <run folder or hand_sample.csv> (no draw: a blank coding sheet for the texts of an existing
+#          sample, e.g. for a second coder; written to a new folder <run>_blank_<codebook>, the coded file untouched),
 #          --top-up <earlier run folder> (draw only the texts that run fell short of, in the cells it fell short in;
 #          rows numbered after its last row, so the new sheet's rows can be pasted under the old ones)
 #
@@ -23,7 +26,7 @@
 #      (clean_text(), as 02_topics.py), at least 20 words after cleaning, no exact duplicates. Drawn at random
 #      (fixed seed).
 #
-# Reads: config/allocation.csv, config/subreddits.csv, config/codebook_v1.csv (the dropdown lists);
+# Reads: config/allocation.csv, config/subreddits.csv, config/codebook_<v>.csv (the dropdown lists);
 #        <source_root>/ai_texts/ (05_ai_texts.py) and <source_root>/bots/latest/bot_ids.parquet (read-only).
 # Writes <outputs_root>/hand_coding/<YYYYMMDD_HHMMSS>_<label>/ (outputs/ in the project folder by default; Git ignores it):
 #   hand_coding.xlsx   sheet "coding": one row per text (subreddit, kind, period, title, text) and the coding
@@ -32,7 +35,7 @@
 #   hand_sample.csv    the same rows without dropdowns (CSV cannot hold them), for scripts
 #   cells.csv          the cells drawn from, with texts wanted and found; sample_info.json: settings and counts
 #
-# Coding columns (codebook v1, docs/LLM_Prompt_v1.md; the model's JSON fields in brackets):
+# Coding columns (docs/LLM_Prompt_<v>.md; the model's JSON fields in brackets):
 #   ai_relevant (ai_relevant.value): true / false
 #   topic_1-3 (topics.labels): topic codes; proposed_new_topic: only if no topic fits
 #   target_1-3 with valence_1-3 (targets[].target, .valence): valence toward that target, very negative ... very positive
@@ -41,7 +44,7 @@
 #   arousal (arousal.value): very low, low, moderate, high, very high
 #   seeks_information, anti_ai_insult (flags): true / false
 #   reasoning: optional, one column
-# The model's numeric valence (-1 to 1) and arousal (0 to 100) are compared in five bands (config/codebook_v1.csv).
+# The model's numeric valence (-1 to 1) and arousal (0 to 100) are compared in five bands (config/codebook_<v>.csv).
 #
 # Packages: install.packages(c("arrow", "dplyr", "readr", "yaml", "jsonlite", "openssl", "openxlsx"))
 
@@ -53,7 +56,7 @@ opt <- function(name, default = NULL) { i <- which(args == paste0("--", name)); 
 source_helpers <- function() {
   f <- sub("--file=", "", grep("--file=", commandArgs(FALSE), value = TRUE))
   here <- if (length(f)) dirname(f[1]) else if (file.exists("scripts/helpers.R")) "scripts" else "."
-  source(file.path(here, "helpers.R"))
+  source(file.path(here, "helpers.R")); source(file.path(here, "sampling.R"))
 }
 source_helpers()
 repo <- find_repo("04_hand_sample.R")
@@ -65,9 +68,12 @@ cap <- opt("cap", "1000")
 seed <- as.integer(opt("seed", "20261205"))
 label <- opt("label", paste0("n", n_total, "_cap", cap))
 exclude_path <- opt("exclude-ids", NULL)
+codebook_version <- opt("codebook", "v2")
+blank_from <- opt("blank-from", NULL)
+started <- Sys.time()
+if (is.null(blank_from)) {                                       # draw a new sample (sections 1-4)
 texts_dir <- file.path(cfg$source_root, "ai_texts")
 if (!dir.exists(texts_dir)) stop("Not found: ", texts_dir, " (run 05_ai_texts.py, or check source_root)")
-started <- Sys.time()
 
 # --------------------------------------------------------------------------- 1. texts per cell
 
@@ -104,119 +110,38 @@ if (!is.null(top_up)) {
 cells <- filter(alloc, wanted > 0)
 cat(sprintf("%d texts over %d of %d cells (cap %s allocation)\n", n_total, nrow(cells), nrow(alloc), cap))
 
-# --------------------------------------------------------------------------- 2. the texts of a cell
+# --------------------------------------------------------------------------- 2-4. draw (scripts/sampling.R)
 
 subs <- read_csv(file.path(repo, "config", "subreddits.csv"), col_types = cols(.default = "c"), na = character()) |>
   filter(tolower(include) == "yes") |>
   mutate(key = norm_sub(subreddit))
-if (!"series_start" %in% names(subs)) subs$series_start <- ""
-focal_keys <- norm_sub(unique(alloc$subreddit[alloc$tier == "focal"]))
 bot_ids <- read_bot_ids(cfg$source_root)
 skip_ids <- if (!is.null(exclude_path)) read_csv(exclude_path, show_col_types = FALSE)$id else character()
 if (!is.null(top_up)) skip_ids <- union(skip_ids, exclude_ids_topup)
 
-# id, month and flags of one subreddit's file (no text), with the filters that need no text; kept for reuse
-cand_cache <- new.env()
-candidates <- function(key, kind, keywords_only) {
-  ck <- paste(key, kind, keywords_only)
-  if (!is.null(cand_cache[[ck]])) return(cand_cache[[ck]])
-  f <- file.path(texts_dir, paste0(key, "_", kind, ".parquet"))
-  if (!file.exists(f)) { cand_cache[[ck]] <- tibble(); return(tibble()) }
-  row <- subs[subs$key == key, ][1, ]
-  first <- max(PERIODS$first[1], if (!is.na(row$series_start) && nzchar(row$series_start)) row$series_start else "")
-  x <- read_parquet(f, col_select = c("id", "month", "ai"), as_data_frame = FALSE)
-  if (keywords_only) x <- x |> filter(ai)
-  x <- x |> filter(month >= first, month <= PERIODS$last[nrow(PERIODS)]) |> select(id, month) |> collect()
-  if (length(bot_ids)) x <- x[!x$id %in% bot_ids, ]
-  if (length(skip_ids)) x <- x[!x$id %in% skip_ids, ]
-  x <- x[half_of(x$id) == 1L, ]                                  # the measurement half only
-  x$key <- key; x$kind <- kind
-  cand_cache[[ck]] <- x
-  x
+d <- draw_cells(cells, make_sampler(texts_dir, subs, alloc, bot_ids, skip_ids))
+report <- d$report
+if (!nrow(d$drawn)) stop("No texts drawn: check source_root and the allocation")
+sample <- shape_sample(d$drawn, subs, row_start)
+} else {                                                         # --blank-from: the texts of an existing sample
+  src <- if (dir.exists(blank_from)) file.path(blank_from, "hand_sample.csv") else blank_from
+  if (!file.exists(src)) stop("Not found: ", src)
+  sample <- if (grepl("\\.xlsx$", src, ignore.case = TRUE)) read.xlsx(src, sheet = "coding") else
+    read_csv(src, col_types = cols(.default = "c"), na = c("", "NA"))
+  miss <- setdiff(c("row", "id", "subreddit", "category", "kind", "period", "title", "text"), names(sample))
+  if (length(miss)) stop(src, " lacks column(s): ", paste(miss, collapse = ", "))
+  sample$row <- as.integer(sample$row)
+  report <- NULL; cells <- NULL; n_total <- nrow(sample)
+  label <- paste0(basename(if (dir.exists(blank_from)) normalizePath(blank_from) else dirname(normalizePath(src))),
+                  "_blank_", codebook_version)
+  cat(sprintf("Blank coding sheet (codebook %s) for the %d texts of %s; nothing drawn\n", codebook_version, n_total, src))
 }
-
-# The candidates of one allocation cell
-cell_candidates <- function(cell) {
-  kinds <- switch(cell$kind, posts = "submissions", comments = "comments", c("submissions", "comments"))
-  if (cell$tier == "focal") {
-    key <- norm_sub(cell$subreddit)
-    cat_ <- subs$category[subs$key == key][1]
-    keys <- key
-    kw <- scope_of(texts_dir, key, cat_) == "keywords"
-  } else {                                                       # a category: keyword matches only
-    keys <- subs$key[subs$category == cell$group & subs$key != "mentalhealth"]
-    # as the allocation was built: "(all in the category)" (17 --category-with-focal) draws from every subreddit
-    # in the category, the focal ones included; "(rest of the category)" from those outside the focal tier only
-    if (!identical(cell$subreddit, "(all in the category)")) keys <- setdiff(keys, focal_keys)
-    kw <- TRUE
-  }
-  x <- bind_rows(lapply(keys, function(k) bind_rows(lapply(kinds, function(kd) candidates(k, kd, kw)))))
-  if (!nrow(x)) return(x)
-  in_cell <- if (cell$cell_unit == "quarter") quarter_of(x$month) == cell$cell else period_of(x$month) == cell$cell
-  x[in_cell %in% TRUE, ]
-}
-
-# Read the texts of some candidates (only those rows, streamed from the file)
-read_texts <- function(cand) {
-  bind_rows(lapply(split(cand, paste(cand$key, cand$kind)), function(g) {
-    f <- file.path(texts_dir, paste0(g$key[1], "_", g$kind[1], ".parquet"))
-    open_dataset(f) |> filter(id %in% g$id) |> select(id, text) |> collect()
-  }))
-}
-
-# --------------------------------------------------------------------------- 3. draw
-
-drawn <- list(); seen <- character(); report <- list()
-for (i in seq_len(nrow(cells))) {
-  cl <- cells[i, ]
-  cand <- cell_candidates(cl)
-  got <- tibble()
-  if (nrow(cand)) {
-    cand <- cand[sample.int(nrow(cand)), ]                       # random order (seeded)
-    pos <- 0
-    while (nrow(got) < cl$wanted && pos < nrow(cand)) {        # check texts in random order until enough pass
-      chunk <- cand[(pos + 1):min(pos + 25 * cl$wanted, nrow(cand)), ]
-      pos <- pos + nrow(chunk)
-      tx <- read_texts(chunk)
-      chunk <- inner_join(chunk, tx, by = "id")                  # keeps the random order of chunk
-      chunk <- chunk[!grepl(BOT_TEXT_RE, chunk$text, perl = TRUE), ]
-      chunk$clean <- clean_text(chunk$text)
-      chunk <- chunk[n_words(chunk$clean) >= MIN_WORDS & !chunk$clean %in% seen, ]
-      chunk <- chunk[!duplicated(chunk$clean), ]
-      take <- head(chunk, cl$wanted - nrow(got))
-      seen <- c(seen, take$clean)
-      got <- bind_rows(got, take)
-    }
-  }
-  report[[i]] <- tibble(tier = cl$tier, group = cl$group, subreddit = cl$subreddit, kind = cl$kind,
-                        cell_unit = cl$cell_unit, cell = cl$cell, N = cl$N, allocation = cl$alloc_n,
-                        wanted = cl$wanted, candidates_measurement_half = nrow(cand), drawn = nrow(got))
-  if (nrow(got)) drawn[[length(drawn) + 1]] <- got |> mutate(tier = cl$tier, group = cl$group, cell_unit = cl$cell_unit,
-                                                             cell = cl$cell, allocation_kind = cl$kind)
-  cat(".")
-}
-cat("\n")
-report <- bind_rows(report)
-if (!length(drawn)) stop("No texts drawn: check source_root and the allocation")
-
-# --------------------------------------------------------------------------- 4. the sample, as the model will see it
-
-subs_by_key <- setNames(subs$subreddit, subs$key)
-cats_by_key <- setNames(subs$category, subs$key)
-sample <- bind_rows(drawn)
-sample <- sample[sample.int(nrow(sample)), ]                       # coding order: random, not grouped by cell
-post <- sample$kind == "submissions"
-parts <- split_post(sample$text)
-sample <- sample |>
-  transmute(row = row_start + seq_len(n()), id, subreddit = unname(subs_by_key[key]), category = unname(cats_by_key[key]),
-            tier, group, kind = ifelse(post, "post", "comment"), period = period_of(month), cell, month,
-            title = ifelse(post, clean_text(parts$title), NA_character_),
-            text = ifelse(post, clean_text(parts$body), clean_text(text)),
-            words = n_words(clean))
 
 # --------------------------------------------------------------------------- 5. the coding sheet
 
-codebook <- read_csv(file.path(repo, "config", "codebook_v1.csv"), show_col_types = FALSE)
+codebook_file <- file.path("config", sprintf("codebook_%s.csv", codebook_version))
+if (!file.exists(file.path(repo, codebook_file))) stop("Not found: ", codebook_file)
+codebook <- read_csv(file.path(repo, codebook_file), show_col_types = FALSE)
 codes <- function(f) codebook$code[codebook$field == f]
 coding_cols <- c("ai_relevant", "topic_1", "topic_2", "topic_3", "proposed_new_topic",
                  "target_1", "valence_1", "target_2", "valence_2", "target_3", "valence_3", "other_name",
@@ -235,7 +160,7 @@ list_col <- c(ai_relevant = "true_false", topic_1 = "topic", topic_2 = "topic", 
               seeks_information = "true_false", anti_ai_insult = "true_false")
 
 instructions <- tibble(`How to code` = c(
-  "One row per post or comment. Code what the text expresses as a typical reader would perceive it (codebook v1, docs/LLM_Prompt_v1.md).",
+  sprintf("One row per post or comment. Code what the text expresses as a typical reader would perceive it (codebook %s, docs/LLM_Prompt_%s.md).", codebook_version, codebook_version),
   "For a post, the title and the text are one text. Comments have no title.",
   "Sarcasm and irony: code what the writer means. A quote shared without comment: the poster shares its views.",
   "ai_relevant: false if the text is not about AI; then leave the other columns blank.",
@@ -276,15 +201,22 @@ run_dir <- file.path(root, paste0(format(started, "%Y%m%d_%H%M%S"), "_", label))
 dir.create(run_dir, recursive = TRUE)
 saveWorkbook(wb, file.path(run_dir, "hand_coding.xlsx"))
 write_excel_csv(sheet, file.path(run_dir, "hand_sample.csv"))
+if (!is.null(blank_from)) {
+  write_json(list(run = basename(run_dir), started = format(started, "%Y-%m-%dT%H:%M:%S"), command = c("04_hand_sample.R", args),
+                  blank_from = src, texts = nrow(sample), codebook = codebook_file),
+             file.path(run_dir, "sample_info.json"), auto_unbox = TRUE, pretty = TRUE)
+  cat(sprintf("%d texts, coding columns blank -> %s\n", nrow(sample), file.path(run_dir, "hand_coding.xlsx")))
+} else {
 write_csv(report, file.path(run_dir, "cells.csv"))
 write_json(list(
   run = basename(run_dir), started = format(started, "%Y-%m-%dT%H:%M:%S"), command = c("04_hand_sample.R", args),
   n_wanted = n_total, n_drawn = nrow(sample), cap = as.integer(cap), seed = seed, half = "measurement (1)",
   min_words = MIN_WORDS, cells_with_texts_wanted = nrow(cells), cells_short = sum(report$drawn < report$wanted),
   by_tier = as.list(table(sample$tier)), by_kind = as.list(table(sample$kind)), excluded_ids_file = exclude_path,
-  codebook = "config/codebook_v1.csv"), file.path(run_dir, "sample_info.json"), auto_unbox = TRUE, pretty = TRUE)
+  codebook = codebook_file), file.path(run_dir, "sample_info.json"), auto_unbox = TRUE, pretty = TRUE)
 
 short <- report[report$drawn < report$wanted, ]
 cat(sprintf("%d texts drawn (%d wanted) -> %s\n", nrow(sample), n_total, file.path(run_dir, "hand_coding.xlsx")))
 if (nrow(short)) cat(sprintf("%d cell(s) had too few eligible texts: see cells.csv\n", nrow(short)))
+}
 cat("Code in hand_coding.xlsx (sheet 'coding'); keep the file name or note it for 05_model_selection.R.\n")

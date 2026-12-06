@@ -75,7 +75,7 @@ check("no API key written anywhere", !any(grepl("Bearer|x-api-key|sk-", unlist(l
 
 # 2. A run with the mock models
 out <- run("--only", "mock-best", "mock-good", "mock-poor", "--iterations", "2")
-latest <- function() tail(sort(grep("/[0-9]{8}_[0-9]{6}$", list.dirs(file.path(tmp, "outputs", "model_selection"), recursive = FALSE), value = TRUE)), 1)
+latest <- function() tail(sort(grep("/[0-9]{8}_[0-9]{6}(_[A-Za-z0-9_]+)?$", list.dirs(file.path(tmp, "outputs", "model_selection"), recursive = FALSE), value = TRUE)), 1)
 d <- latest()
 sel <- read_csv(file.path(d, "selection.csv"), show_col_types = FALSE)
 bym <- read_csv(file.path(d, "metrics_by_model.csv"), show_col_types = FALSE)
@@ -193,6 +193,43 @@ check("old responses copied to outputs/ (originals kept), nothing sent again, th
       any(grepl("Copied [0-9]+ saved response file", out_m)) && length(old_raw) > 0 && length(new_raw) == length(old_raw) &&
         identical(unname(tools::md5sum(sort(new_raw))), unname(tools::md5sum(sort(old_raw)))) && length(runs2) == 1 &&
         nrow(read_csv(file.path(runs2, "failures.csv"), show_col_types = FALSE)) == 0)
+
+# 9. Codebook v2 and the no-reasoning variant (as 06 and 07 use them)
+Sys.sleep(1.1)
+run_sample("--coded", coded, "--models", file.path(tmp, "models.csv"), "--codebook", "v2", "--no-reasoning", "--dry-run")
+o2 <- body("openai-x")
+sch <- o2$response_format$json_schema
+check("--codebook v2 --no-reasoning: the v2 no-reasoning prompt and schema (25 topics, no reasoning fields)",
+      sch$name == "reddit_ai_coding_v2_no_reasoning" && !grepl('"reasoning"', toJSON(sch$schema, auto_unbox = TRUE)) &&
+        length(sch$schema$properties$topics$anyOf[[1]]$properties$labels$items$enum) == 25 &&
+        grepl("Coding and AI development", o2$messages[[1]]$content) && !grepl("brief reasoning", o2$messages[[1]]$content))
+Sys.sleep(1.1)
+out_v2 <- run_sample("--coded", coded, "--models", file.path(tmp, "models.csv"), "--only", "mock-good", "--iterations", "1",
+                     "--codebook", "v2", "--label", "round2")
+ri2 <- fromJSON(file.path(latest(), "run_info.json"))
+check("--codebook v2 --label: run folder named, run_info records the v2 files, v1-only hand codes noted",
+      grepl("_round2$", latest()) && ri2$codebook == "config/codebook_v2.csv" && ri2$prompt == "docs/LLM_Prompt_v2.md" &&
+        isTRUE(ri2$reasoning) && any(grepl("hand codes not in config/codebook_v2.csv", out_v2)))
+
+# 10. 06: both variants through 05, then the side-by-side table
+v2 <- coding
+for (c_ in c("topic_1", "topic_2", "topic_3"))
+  v2[[c_]][v2[[c_]] %in% c("using_chatbots", "claude_coding", "bots_social_media", "video_music_games")] <- "working_with_ai"
+for (c_ in c("target_1", "target_2", "target_3", "emotion_target_1", "emotion_target_2")) v2[[c_]][v2[[c_]] %in% "employers"] <- "businesses_non_ai"
+coded_v2 <- file.path(tmp, "hand_coding_revised.xlsx"); write.xlsx(list(coding = v2), coded_v2)
+Sys.sleep(1.1)
+out6 <- system2(file.path(R.home("bin"), "Rscript"), c(file.path(repo, "scripts", "06_model_selection_round_2.R"),
+                "--config", cfg, "--coded", coded_v2, "--models", file.path(tmp, "models.csv"), "--only", "mock-good", "mock-best",
+                "--iterations", "1"), stdout = TRUE, stderr = TRUE, env = "LC_ALL=C.UTF-8")
+ms <- file.path(tmp, "outputs", "model_selection")
+cmp_f <- tail(sort(list.files(ms, "_round2_comparison\\.csv$", full.names = TRUE)), 1)
+cmp <- if (length(cmp_f)) read.csv(cmp_f) else NULL
+check("06: two 05 runs (with and without reasoning), no unknown codes, and the comparison table",
+      is.null(attr(out6, "status")) && any(grepl("_round2$", list.dirs(ms, recursive = FALSE))) &&
+        any(grepl("_round2_no_reasoning$", list.dirs(ms, recursive = FALSE))) && !any(grepl("hand codes not in", out6)) &&
+        !is.null(cmp) && setequal(cmp$model, c("mock-good", "mock-best")) && all(!is.na(cmp$score_no_reasoning)))
+check("06 refuses options it sets itself", !is.null(attr(suppressWarnings(system2(file.path(R.home("bin"), "Rscript"),
+  c(file.path(repo, "scripts", "06_model_selection_round_2.R"), "--codebook", "v1"), stdout = TRUE, stderr = TRUE)), "status")))
 
 cat(if (fails) sprintf("%d test(s) failed\n", fails) else "All tests passed.\n")
 quit(status = if (fails) 1 else 0)
