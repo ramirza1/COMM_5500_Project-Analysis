@@ -3,7 +3,7 @@
 
 # The model: a model name from config/llm_models.csv. Round 1 chose gemini-3.1-flash-lite (6 Dec); set this to
 # round 2's choice (06_model_selection_round_2.R, the no-reasoning variant) before the run.
-model: gemini-3.1-flash-lite
+model: claude-haiku-5-5
 
 # Codebook version: docs/LLM_Prompt_<v>.md, config/llm_schema_<v>.json, config/codebook_<v>.csv
 codebook: v2

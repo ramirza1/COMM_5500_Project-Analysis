@@ -3,8 +3,10 @@
 *.zst
 *.csv.gz
 data/
-outputs/*
+outputs/**
+!outputs/**/
 !outputs/.gitkeep
+!outputs/**/latest/**/*.png
 *.partial
 
 # Exception: the review lists in config/
