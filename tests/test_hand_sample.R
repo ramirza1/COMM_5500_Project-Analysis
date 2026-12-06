@@ -106,8 +106,8 @@ check("valence and arousal dropdowns: their own five labels",
         identical(na.omit(lists_sheet$arousal)[1:5], c("very low", "low", "moderate", "high", "very high")) &&
         grepl("'lists'!\\$E\\$2:\\$E\\$6", sheet_xml) && grepl("'lists'!\\$F\\$2:\\$F\\$6", sheet_xml))
 cb <- openxlsx::read.xlsx(xl, sheet = "codebook")
-check("codebook sheet: 26 topics, 12 targets, 11 emotions", sum(cb$field == "topic") == 26 && sum(cb$field == "target") == 12 &&
-        sum(cb$field == "emotion") == 11)
+check("codebook sheet (v2 by default): 25 topics, 14 targets, 11 emotions", sum(cb$field == "topic") == 25 &&
+        sum(cb$field == "target") == 14 && sum(cb$field == "emotion") == 11 && "businesses_non_ai" %in% cb$code)
 check("written to outputs/, nothing under work_root", file.exists(file.path(tmp, "outputs", "hand_coding", basename(r$dir), "hand_coding.xlsx")) &&
         !dir.exists(file.path(tmp, "work", "hand_coding")))
 
@@ -142,6 +142,20 @@ Sys.sleep(1.1); rt <- run_alloc("alloc_all.csv", "--top-up", rr$dir)
 check("--top-up: draws only the shortfall (5), in the short cell, none of the earlier texts",
       nrow(rt$s) == 5 && all(rt$cells$tier == "category") && !any(rt$s$id %in% rr$s$id))
 check("--top-up: rows numbered after the earlier run's", min(rt$s$row) == max(rr$s$row) + 1)
+
+# --blank-from: a blank sheet for the texts of an existing sample (a second coder), nothing drawn, the original untouched
+orig_md5 <- tools::md5sum(file.path(r$dir, "hand_coding.xlsx"))
+Sys.sleep(1.1)
+outb <- system2(file.path(R.home("bin"), "Rscript"), c(file.path(repo, "scripts", "04_hand_sample.R"), "--config", cfg,
+                "--blank-from", r$dir, "--codebook", "v1"), stdout = TRUE, stderr = TRUE, env = "LC_ALL=C.UTF-8")
+bd <- file.path(tmp, "outputs", "hand_coding")
+bdir <- tail(sort(list.files(bd, paste0(basename(r$dir), "_blank_v1$"), full.names = TRUE)), 1)
+bs <- if (length(bdir)) openxlsx::read.xlsx(file.path(bdir, "hand_coding.xlsx"), sheet = "coding") else NULL
+bcb <- if (length(bdir)) openxlsx::read.xlsx(file.path(bdir, "hand_coding.xlsx"), sheet = "codebook") else NULL
+check("--blank-from: same texts and rows, coding columns blank, the chosen codebook (v1: 26 topics), original untouched",
+      is.null(attr(outb, "status")) && !is.null(bs) && identical(bs$id, s$id) && identical(as.integer(bs$row), as.integer(s$row)) &&
+        all(is.na(bs$emotion)) && sum(bcb$field == "topic") == 26 && !file.exists(file.path(bdir, "cells.csv")) &&
+        identical(tools::md5sum(file.path(r$dir, "hand_coding.xlsx")), orig_md5))
 
 cat(if (fails) sprintf("%d test(s) failed\n", fails) else "All tests passed.\n")
 quit(status = if (fails) 1 else 0)
