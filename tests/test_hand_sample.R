@@ -72,7 +72,7 @@ run <- function(...) {
                  "--allocation", file.path(tmp, "allocation.csv"), "--n", "20", ...), stdout = TRUE, stderr = TRUE,
                  env = "LC_ALL=C.UTF-8")
   if (!is.null(attr(out, "status"))) { cat(out, sep = "\n"); stop("04_hand_sample.R failed") }
-  d <- tail(sort(list.dirs(file.path(tmp, "work", "hand_coding"), recursive = FALSE)), 1)
+  d <- tail(sort(list.dirs(file.path(tmp, "outputs", "hand_coding"), recursive = FALSE)), 1)
   list(dir = d, s = read_csv(file.path(d, "hand_sample.csv"), show_col_types = FALSE),
        cells = read_csv(file.path(d, "cells.csv"), show_col_types = FALSE))
 }
@@ -108,7 +108,8 @@ check("valence and arousal dropdowns: their own five labels",
 cb <- openxlsx::read.xlsx(xl, sheet = "codebook")
 check("codebook sheet: 26 topics, 12 targets, 11 emotions", sum(cb$field == "topic") == 26 && sum(cb$field == "target") == 12 &&
         sum(cb$field == "emotion") == 11)
-check("copy in outputs/", file.exists(file.path(tmp, "outputs", "hand_coding", basename(r$dir), "hand_coding.xlsx")))
+check("written to outputs/, nothing under work_root", file.exists(file.path(tmp, "outputs", "hand_coding", basename(r$dir), "hand_coding.xlsx")) &&
+        !dir.exists(file.path(tmp, "work", "hand_coding")))
 
 Sys.sleep(1.1)
 r2 <- run("--exclude-ids", file.path(r$dir, "hand_sample.csv"), "--seed", "7")
@@ -127,7 +128,7 @@ run_alloc <- function(alloc, ...) {
   out <- system2(file.path(R.home("bin"), "Rscript"), c(file.path(repo, "scripts", "04_hand_sample.R"), "--config", cfg,
                  "--allocation", file.path(tmp, alloc), ...), stdout = TRUE, stderr = TRUE, env = "LC_ALL=C.UTF-8")
   if (!is.null(attr(out, "status"))) { cat(out, sep = "\n"); stop("04_hand_sample.R failed") }
-  d <- tail(sort(list.dirs(file.path(tmp, "work", "hand_coding"), recursive = FALSE)), 1)
+  d <- tail(sort(list.dirs(file.path(tmp, "outputs", "hand_coding"), recursive = FALSE)), 1)
   list(dir = d, s = read_csv(file.path(d, "hand_sample.csv"), show_col_types = FALSE),
        cells = read_csv(file.path(d, "cells.csv"), show_col_types = FALSE))
 }

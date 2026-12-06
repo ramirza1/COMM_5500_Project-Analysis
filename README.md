@@ -70,8 +70,9 @@ R packages: `install.packages(c("arrow", "dplyr", "tidyr", "readr", "yaml", "jso
 | `scripts/04_hand_sample.R` | The hand-coding sample: 150 texts (`--n`) spread over the cells of `config/allocation.csv` in proportion to the cap-1,000 allocation (`--cap 400`), drawn from the measurement half with the topic model's rules (cleaning, 20 words, bots, duplicates). Writes `hand_coding.xlsx` with dropdowns for every coding column (codebook v1), instructions and the codebook. `--exclude-ids` keeps a later round apart from an earlier one |
 | `scripts/05_model_selection.R` | Model selection, adapted from the week 15 class script: each candidate model (`config/llm_models.csv`) codes the hand-coded texts N times (`--iterations`, default 3) with the codebook prompt and schema; scores per dimension against the hand codes; the cheapest model above the threshold (`--threshold`, default 0.6), with the Pareto frontier and projected cost of the full run. `--dry-run` writes each model's request without sending it; responses are saved as they arrive, so reruns resume. `--sample hand_sample.csv` runs the models while you hand-code; `--coded <file> --score-only` scores them afterwards without new calls. API keys: `docs/API_Keys.txt` (ignored by Git; placeholders in `docs/API_Keys.example.txt`) |
 
-Inputs from `reddit-ai-politicization` are read from `source_root` (never written to); outputs go to `work_root`
-and copies of the tables to `outputs/`. Tests on fake data: `Rscript tests/test_issue_counts.R`, `python tests/test_topics.py`, `Rscript tests/test_lda.R`,
+Inputs from `reddit-ai-politicization` are read from `source_root` (never written to). The topic models (02, 03) and
+keyword counts (01) write to `work_root`, with copies of the tables in `outputs/`; the hand-coding samples (04) and model
+selection (05: runs and saved responses) are written to `outputs/` only (`outputs/hand_coding/`, `outputs/model_selection/`). Tests on fake data: `Rscript tests/test_issue_counts.R`, `python tests/test_topics.py`, `Rscript tests/test_lda.R`,
 `Rscript tests/test_hand_sample.R`, `Rscript tests/test_model_selection.R` (mock models: no keys or network).
 `config/subreddits.csv` and `config/keywords.csv` are copies of the lists in `reddit-ai-politicization`
 (categories, and the dictionary that defined the dataset, used to flag texts matching general AI terms only).
