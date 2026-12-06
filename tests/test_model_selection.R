@@ -164,7 +164,18 @@ check("invalid_or_failed counts every failed text (40), answered none",
       ok_run && sel4$invalid_or_failed[sel4$model == "mock-broken"] == 40 && sel4$invalid_or_failed[sel4$model == "mock-good"] == 0)
 check("failures reported: 40 failed calls per run, with the error",
       ok_run && all(fl$failed_calls[fl$model == "mock-broken"] == 40) && nrow(fl[fl$model == "mock-broken", ]) == 2 &&
-        all(grepl("does not exist", fl$top_error[fl$model == "mock-broken"])) && any(grepl("Failed or unusable answers", out_f)))
+        all(grepl("does not exist", fl$top_error[fl$model == "mock-broken"])) && any(grepl("without a usable answer", out_f)))
+
+# 7. Hand-coded texts the models never saw (coded on another sample): named as not sent, counted as misses
+extra <- coding[1:5, ]; extra$id <- sprintf("t1_new%02d", 1:5); extra$row <- 41:45
+coded_extra <- file.path(tmp, "hand_coding_extra.xlsx"); write.xlsx(list(coding = rbind(coding, extra)), coded_extra)
+Sys.sleep(1.1)
+out_x <- run_sample("--coded", coded_extra, "--models", file.path(tmp, "models.csv"), "--only", "mock-good", "--iterations", "2", "--score-only")
+fx <- read_csv(file.path(latest(), "failures.csv"), show_col_types = FALSE)
+sx <- read_csv(file.path(latest(), "selection.csv"), show_col_types = FALSE)
+check("--score-only: 5 texts never sent are reported per run and counted as failed",
+      nrow(fx) == 2 && all(fx$not_sent == 5) && all(fx$failed_calls == 0) && sx$invalid_or_failed == 5 &&
+        any(grepl("texts not yet sent", out_x)))
 
 cat(if (fails) sprintf("%d test(s) failed\n", fails) else "All tests passed.\n")
 quit(status = if (fails) 1 else 0)

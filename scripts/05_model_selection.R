@@ -62,8 +62,9 @@
 #                          run, Pareto frontier, the choice
 #   metrics_by_model.csv   every metric, mean over runs; metrics_by_run.csv: per run; consistency.csv
 #   predictions.csv        every parsed response (one row per model, run and text); pareto.png; run_info.json
-#   failures.csv           per model and run: failed calls and answers that are not valid JSON, with the commonest
-#                          error (also printed). A model with no usable answers gets no score and is never chosen
+#   failures.csv           per model and run: hand-coded texts never sent, failed calls and answers that are not valid
+#                          JSON, with the commonest error (also printed). Each counts as a miss; a model with no
+#                          usable answers gets no cost and is never chosen
 #
 # Packages: install.packages(c("httr2", "jsonlite", "openxlsx", "dplyr", "readr", "tidyr", "ggplot2", "yaml", "openssl"))
 
@@ -366,20 +367,23 @@ if (!length(recs)) stop("No saved responses for these models and this prompt ver
 pred <- bind_rows(lapply(recs, function(r) { p <- parse_one(r); as_tibble(lapply(p, function(v) if (is.list(v)) v else v)) }))
 pred <- pred |> group_by(model, iteration, id) |> slice_tail(n = 1) |> ungroup()   # the latest answer per text
 
-# Failed calls (saved, retried on the next run without --score-only) and answers that are not valid JSON
-failures <- pred |> group_by(model, iteration) |>
-  summarise(texts = n(), failed_calls = sum(!ok), not_valid_json = sum(ok & !valid),
-            top_error = { e <- c(error[!ok], problems[ok & !valid]); e <- e[!is.na(e)]
-                          if (length(e)) { t <- sort(table(substr(e, 1, 160)), decreasing = TRUE); names(t)[1] } else NA_character_ },
-            .groups = "drop") |>
-  filter(failed_calls + not_valid_json > 0)
-missing_runs <- anti_join(tidyr::expand_grid(model = models$model, iteration = seq_len(iterations)),
-                          distinct(pred, model, iteration), by = c("model", "iteration"))
+# Per model and run: hand-coded texts never sent (no saved response, e.g. coded on another sample), failed calls
+# (saved, retried on the next run without --score-only) and answers that are not valid JSON
+failures <- tidyr::expand_grid(model = models$model, iteration = seq_len(iterations)) |>
+  left_join(pred |> group_by(model, iteration) |>
+              summarise(answered_or_tried = n_distinct(id), failed_calls = sum(!ok), not_valid_json = sum(ok & !valid),
+                        top_error = { e <- c(error[!ok], problems[ok & !valid]); e <- e[!is.na(e)]
+                                      if (length(e)) names(sort(table(substr(e, 1, 160)), decreasing = TRUE))[1] else NA_character_ },
+                        .groups = "drop"), by = c("model", "iteration")) |>
+  mutate(across(c(answered_or_tried, failed_calls, not_valid_json), ~ coalesce(.x, 0L)),
+         not_sent = nrow(gold) - answered_or_tried) |>
+  select(model, iteration, not_sent, failed_calls, not_valid_json, top_error) |>
+  filter(not_sent + failed_calls + not_valid_json > 0)
 if (nrow(failures)) {
-  cat("\nFailed or unusable answers (rerun without --score-only to retry failed calls):\n")
+  cat("\nHand-coded texts without a usable answer (each counts as a miss). Run again without --score-only to send the",
+      "texts not yet sent and retry the failed calls:\n")
   print(as.data.frame(failures), row.names = FALSE, right = FALSE)
 }
-if (nrow(missing_runs)) cat("\nNo saved responses for:", paste0(missing_runs$model, " run ", missing_runs$iteration, collapse = ", "), "\n")
 
 # --------------------------------------------------------------------------- metrics
 
@@ -530,4 +534,4 @@ print(as.data.frame(sel |> transmute(model, score = round(score, 3), meets = mee
                                      frontier = pareto_frontier, chosen)), row.names = FALSE)
 cat(if (length(chosen) && !is.na(chosen)) sprintf("\nChosen: %s (cheapest with score >= %.2f)\n", chosen, threshold)
     else sprintf("\nNo model reaches %.2f: see selection.csv and metrics_by_model.csv\n", threshold))
-cat("->", run_dir, "\n")
+cat("->", run_dir, "\n   copy:", shared, "\n")
