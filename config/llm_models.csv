@@ -6,6 +6,6 @@ gpt-6.1-terra,openai,gpt-6.1-terra,1,5,0.5,2.5,,,4000,yes,
 gpt-6.1-sol,openai,gpt-6.1-sol,2,10,1,5,,,4000,yes,ceiling: too expensive for the full run
 claude-haiku-5-5,anthropic,claude-haiku-5-5,0.1,0.5,0.05,0.25,,,4000,yes,
 claude-sonnet-5-5,anthropic,claude-sonnet-5-5,2,10,1,5,,,4000,yes,ceiling: too expensive for the full run
-gemini-2.5-flash-lite,gemini,gemini-2.5-flash-lite,0.1,0.4,0.05,0.2,,,4000,yes,
+gemini-2.5-flash-lite,gemini,gemini-2.5-flash-lite,0.1,0.4,0.05,0.2,,,4000,no,retired 20 Oct 2026 (Vertex AI); HTTP 404 on 5 Dec
 gemini-3.1-flash-lite,gemini,gemini-3.1-flash-lite,0.25,1.5,0.125,0.315,,,4000,yes,check batch output price: half of 1.5 would be 0.75
 gemini-3.5-flash-lite,gemini,gemini-3.5-flash-lite,0.3,2.5,0.15,1.25,,,4000,yes,
