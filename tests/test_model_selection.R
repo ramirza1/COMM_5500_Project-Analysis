@@ -148,5 +148,23 @@ Sys.sleep(1.1)
 out_bad <- run_sample("--coded", coded_bad, "--models", file.path(tmp, "models.csv"), "--only", "mock-good", "--iterations", "2", "--score-only")
 check("an unknown band label is named in a warning", any(grepl("arousal: label\\(s\\) not in the codebook, left out: medium", out_bad)))
 
+# 6. A model whose every call fails (a wrong model name, say): scoring still runs, the failure is reported
+write_csv(bind_rows(models[2, ], mutate(models[2, ], model = "mock-broken", api_model = "mock-fail")), file.path(tmp, "models3.csv"))
+Sys.sleep(1.1)
+out_f <- run_sample("--coded", coded, "--models", file.path(tmp, "models3.csv"), "--iterations", "2")
+ok_run <- is.null(attr(out_f, "status"))
+if (!ok_run) cat(out_f, sep = "\n")
+sel4 <- if (ok_run) read_csv(file.path(latest(), "selection.csv"), show_col_types = FALSE) else NULL
+fl <- if (ok_run) read_csv(file.path(latest(), "failures.csv"), show_col_types = FALSE) else NULL
+check("every call failing for one model: scoring completes, failures count as misses (score 0), not chosen, the other chosen",
+      ok_run && sel4$score[sel4$model == "mock-broken"] == 0 && is.na(sel4$cost_per_text[sel4$model == "mock-broken"]) &&
+        !sel4$chosen[sel4$model == "mock-broken"] && !sel4$pareto_frontier[sel4$model == "mock-broken"] &&
+        identical(sel4$model[sel4$chosen], "mock-good"))
+check("invalid_or_failed counts every failed text (40), answered none",
+      ok_run && sel4$invalid_or_failed[sel4$model == "mock-broken"] == 40 && sel4$invalid_or_failed[sel4$model == "mock-good"] == 0)
+check("failures reported: 40 failed calls per run, with the error",
+      ok_run && all(fl$failed_calls[fl$model == "mock-broken"] == 40) && nrow(fl[fl$model == "mock-broken", ]) == 2 &&
+        all(grepl("does not exist", fl$top_error[fl$model == "mock-broken"])) && any(grepl("Failed or unusable answers", out_f)))
+
 cat(if (fails) sprintf("%d test(s) failed\n", fails) else "All tests passed.\n")
 quit(status = if (fails) 1 else 0)
