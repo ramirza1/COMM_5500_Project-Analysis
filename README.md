@@ -89,3 +89,5 @@ and copies of the tables to `outputs/`. Tests on fake data: `Rscript tests/test_
 - 5 Dec 2026: `03_lda.R` (LDA on the same sample as BERTopic).
 - 5 Dec 2026: codebook v1 split into `docs/LLM_Prompt_v1.md` (the prompt), `config/llm_schema_v1.json` (the output
   schema) and `config/codebook_v1.csv` (every code, for dropdowns and scoring); `04_hand_sample.R`, `05_model_selection.R`.
+- 6 Dec 2026: round 1 hand coding (150 texts) done; codebook v2 drafted (`docs/LLM_Prompt_v2.md`,
+  `config/llm_schema_v2.json`, `config/codebook_v2.csv`; changes in `docs/LLM_Prompt_v2_changes.md`). Scripts still use v1.
