@@ -36,8 +36,9 @@
 # the API and checked here instead). OpenAI: chat completions with response_format json_schema. Gemini: its
 # OpenAI-compatible endpoint, same request. Anthropic: messages with output_config.format json_schema, the prompt
 # cached. reasoning_effort and temperature per model in config/llm_models.csv (blank = the provider's default).
-# Every response is saved as it arrives (<work_root>/model_selection/raw/<prompt version>/<model>/iter<k>.jsonl), so
-# an interrupted run resumes where it stopped, and a changed prompt or schema starts afresh.
+# Every response is saved as it arrives (<outputs_root>/model_selection/raw/<prompt version>/<model>/iter<k>.jsonl), so
+# an interrupted run resumes where it stopped, and a changed prompt or schema starts afresh. Responses saved before
+# 6 Dec under <work_root>/model_selection/raw/ are copied there on the first run (originals kept).
 #
 # Quality, per model and run, against the hand codes (texts coded ai_relevant):
 #   ai_relevant          accuracy, MCC
@@ -57,13 +58,14 @@
 # Choice: the cheapest model whose mean score meets --threshold; the Pareto frontier marks the models no other model
 # beats on both score and cost.
 #
-# Writes <work_root>/model_selection/runs/<YYYYMMDD_HHMMSS>/, copied to <outputs_root>/model_selection/ (outside Git):
+# Writes <outputs_root>/model_selection/<YYYYMMDD_HHMMSS>/ (outputs/ in the project folder by default; Git ignores it):
 #   selection.csv          per model: score (mean, min, max over runs), threshold met, cost per text, projected full
 #                          run, Pareto frontier, the choice
 #   metrics_by_model.csv   every metric, mean over runs; metrics_by_run.csv: per run; consistency.csv
 #   predictions.csv        every parsed response (one row per model, run and text); pareto.png; run_info.json
-#   failures.csv           per model and run: failed calls and answers that are not valid JSON, with the commonest
-#                          error (also printed). A model with no usable answers gets no score and is never chosen
+#   failures.csv           per model and run: hand-coded texts never sent, failed calls and answers that are not valid
+#                          JSON, with the commonest error (also printed). Each counts as a miss; a model with no
+#                          usable answers gets no cost and is never chosen
 #
 # Packages: install.packages(c("httr2", "jsonlite", "openxlsx", "dplyr", "readr", "tidyr", "ggplot2", "yaml", "openssl"))
 
@@ -89,8 +91,8 @@ source_helpers <- function() {
 source_helpers()
 repo <- find_repo("05_model_selection.R")
 cfg <- yaml::read_yaml(opt("config", file.path(repo, "config", "paths.yaml")))
-if (is.null(cfg$work_root)) stop("Set work_root in config/paths.yaml")
 outputs_root <- if (!is.null(cfg$outputs_root)) cfg$outputs_root else file.path(repo, "outputs")
+ms_root <- file.path(outputs_root, "model_selection")          # everything this script writes (Git ignores outputs/)
 
 if (!is.null(opt("coded")) && !is.null(opt("sample"))) stop("Give --coded (scoring) or --sample (before coding), not both")
 coded_path <- opt("coded", opt("sample"))
@@ -249,7 +251,20 @@ read_response <- function(m, resp) {
   }
 }
 
-raw_dir <- file.path(cfg$work_root, "model_selection", "raw", prompt_version)
+raw_dir <- file.path(ms_root, "raw", prompt_version)
+# Until 6 Dec responses were saved under <work_root>/model_selection/raw/: copy any missing here (originals kept), so
+# texts already answered are not sent again
+old_raw <- if (!is.null(cfg$work_root)) file.path(cfg$work_root, "model_selection", "raw", prompt_version) else ""
+if (nzchar(old_raw) && dir.exists(old_raw)) {
+  old_files <- list.files(old_raw, "\\.jsonl$", recursive = TRUE)
+  new_files <- old_files[!file.exists(file.path(raw_dir, old_files))]
+  for (f in new_files) {
+    dir.create(dirname(file.path(raw_dir, f)), recursive = TRUE, showWarnings = FALSE)
+    file.copy(file.path(old_raw, f), file.path(raw_dir, f))
+  }
+  if (length(new_files)) cat(sprintf("Copied %d saved response file(s) from %s to %s (originals kept)\n",
+                                     length(new_files), old_raw, raw_dir))
+}
 raw_file <- function(model, k) file.path(raw_dir, gsub("[^A-Za-z0-9._-]", "_", model), sprintf("iter%d.jsonl", k))
 read_raw <- function(f) {
   if (!file.exists(f)) return(list())
@@ -309,7 +324,7 @@ run_model <- function(m, k) {
 }
 
 if (flag("dry-run")) {                       # the request each model would get for the first text, without the key
-  d <- file.path(cfg$work_root, "model_selection", "dry_run")
+  d <- file.path(ms_root, "dry_run")
   dir.create(d, recursive = TRUE, showWarnings = FALSE)
   for (j in seq_len(nrow(models))) {
     if (models$provider[j] == "mock") next
@@ -366,20 +381,23 @@ if (!length(recs)) stop("No saved responses for these models and this prompt ver
 pred <- bind_rows(lapply(recs, function(r) { p <- parse_one(r); as_tibble(lapply(p, function(v) if (is.list(v)) v else v)) }))
 pred <- pred |> group_by(model, iteration, id) |> slice_tail(n = 1) |> ungroup()   # the latest answer per text
 
-# Failed calls (saved, retried on the next run without --score-only) and answers that are not valid JSON
-failures <- pred |> group_by(model, iteration) |>
-  summarise(texts = n(), failed_calls = sum(!ok), not_valid_json = sum(ok & !valid),
-            top_error = { e <- c(error[!ok], problems[ok & !valid]); e <- e[!is.na(e)]
-                          if (length(e)) { t <- sort(table(substr(e, 1, 160)), decreasing = TRUE); names(t)[1] } else NA_character_ },
-            .groups = "drop") |>
-  filter(failed_calls + not_valid_json > 0)
-missing_runs <- anti_join(tidyr::expand_grid(model = models$model, iteration = seq_len(iterations)),
-                          distinct(pred, model, iteration), by = c("model", "iteration"))
+# Per model and run: hand-coded texts never sent (no saved response, e.g. coded on another sample), failed calls
+# (saved, retried on the next run without --score-only) and answers that are not valid JSON
+failures <- tidyr::expand_grid(model = models$model, iteration = seq_len(iterations)) |>
+  left_join(pred |> group_by(model, iteration) |>
+              summarise(answered_or_tried = n_distinct(id), failed_calls = sum(!ok), not_valid_json = sum(ok & !valid),
+                        top_error = { e <- c(error[!ok], problems[ok & !valid]); e <- e[!is.na(e)]
+                                      if (length(e)) names(sort(table(substr(e, 1, 160)), decreasing = TRUE))[1] else NA_character_ },
+                        .groups = "drop"), by = c("model", "iteration")) |>
+  mutate(across(c(answered_or_tried, failed_calls, not_valid_json), ~ coalesce(.x, 0L)),
+         not_sent = nrow(gold) - answered_or_tried) |>
+  select(model, iteration, not_sent, failed_calls, not_valid_json, top_error) |>
+  filter(not_sent + failed_calls + not_valid_json > 0)
 if (nrow(failures)) {
-  cat("\nFailed or unusable answers (rerun without --score-only to retry failed calls):\n")
+  cat("\nHand-coded texts without a usable answer (each counts as a miss). Run again without --score-only to send the",
+      "texts not yet sent and retry the failed calls:\n")
   print(as.data.frame(failures), row.names = FALSE, right = FALSE)
 }
-if (nrow(missing_runs)) cat("\nNo saved responses for:", paste0(missing_runs$model, " run ", missing_runs$iteration, collapse = ", "), "\n")
 
 # --------------------------------------------------------------------------- metrics
 
@@ -488,7 +506,7 @@ sel <- left_join(sel, consistency |> select(model, same_emotion_every_run, same_
 
 # --------------------------------------------------------------------------- write
 
-run_dir <- file.path(cfg$work_root, "model_selection", "runs", format(started, "%Y%m%d_%H%M%S"))
+run_dir <- file.path(ms_root, format(started, "%Y%m%d_%H%M%S"))
 dir.create(run_dir, recursive = TRUE)
 flat <- function(v) vapply(v, function(x) paste(x, collapse = "; "), "")
 write_csv(pred |> mutate(across(c(topics_m, targets_m, emotion_targets_m), flat),
@@ -521,9 +539,6 @@ write_json(list(run = basename(run_dir), started = format(started, "%Y-%m-%dT%H:
                 models = models$model, prompt = "docs/LLM_Prompt_v1.md", schema = "config/llm_schema_v1.json",
                 prompt_version = prompt_version, score = score_metrics, threshold = threshold, full_n = full_n,
                 chosen = chosen %||% NA), file.path(run_dir, "run_info.json"), auto_unbox = TRUE, pretty = TRUE)
-shared <- file.path(outputs_root, "model_selection", basename(run_dir))
-dir.create(shared, recursive = TRUE, showWarnings = FALSE)
-invisible(file.copy(list.files(run_dir, full.names = TRUE), shared, overwrite = TRUE))
 
 print(as.data.frame(sel |> transmute(model, score = round(score, 3), meets = meets_threshold, failed = invalid_or_failed,
                                      per_text = round(cost_per_text, 5), full_run = round(projected_full_run_batch),

@@ -55,7 +55,7 @@ run <- function(...) {
 
 # 1. The requests (dry run): no keys needed, nothing sent
 run("--dry-run")
-dr <- file.path(tmp, "work", "model_selection", "dry_run")
+dr <- file.path(tmp, "outputs", "model_selection", "dry_run")
 body <- function(m) fromJSON(paste(readLines(file.path(dr, paste0(m, ".json")))[-1], collapse = "\n"), simplifyVector = FALSE)
 url <- function(m) readLines(file.path(dr, paste0(m, ".json")))[1]
 o <- body("openai-x"); a <- body("anthropic-x"); g <- body("gemini-x")
@@ -75,7 +75,7 @@ check("no API key written anywhere", !any(grepl("Bearer|x-api-key|sk-", unlist(l
 
 # 2. A run with the mock models
 out <- run("--only", "mock-best", "mock-good", "mock-poor", "--iterations", "2")
-latest <- function() tail(sort(list.dirs(file.path(tmp, "work", "model_selection", "runs"), recursive = FALSE)), 1)
+latest <- function() tail(sort(grep("/[0-9]{8}_[0-9]{6}$", list.dirs(file.path(tmp, "outputs", "model_selection"), recursive = FALSE), value = TRUE)), 1)
 d <- latest()
 sel <- read_csv(file.path(d, "selection.csv"), show_col_types = FALSE)
 bym <- read_csv(file.path(d, "metrics_by_model.csv"), show_col_types = FALSE)
@@ -100,7 +100,7 @@ check("targets copied by every mock: targets F1 = 1", all(abs(bym$targets_micro_
 check("consistency across runs reported", file.exists(file.path(d, "consistency.csv")) && file.exists(file.path(d, "pareto.png")))
 
 # 3. Resume: no new calls; rescoring without calls
-raw <- list.files(file.path(tmp, "work", "model_selection", "raw"), "jsonl$", recursive = TRUE, full.names = TRUE)
+raw <- list.files(file.path(tmp, "outputs", "model_selection", "raw"), "jsonl$", recursive = TRUE, full.names = TRUE)
 lines_before <- sum(vapply(raw, function(f) length(readLines(f)), 0L))
 Sys.sleep(1.1); run("--only", "mock-best", "mock-good", "mock-poor", "--iterations", "2")
 check("rerun: every text already answered, nothing called again", sum(vapply(raw, function(f) length(readLines(f)), 0L)) == lines_before)
@@ -116,7 +116,7 @@ run_sample <- function(...) system2(file.path(R.home("bin"), "Rscript"), c(file.
 check("--coded and --sample together are refused", !is.null(attr(suppressWarnings(run_sample("--coded", coded, "--sample", coded)), "status")))
 out <- run_sample("--sample", file.path(tmp, "hand_sample.csv"), "--only", "mock-new", "--iterations", "2",
                   "--models", file.path(tmp, "models2.csv"))
-raw_new <- list.files(file.path(tmp, "work", "model_selection", "raw"), "jsonl$", recursive = TRUE, full.names = TRUE)
+raw_new <- list.files(file.path(tmp, "outputs", "model_selection", "raw"), "jsonl$", recursive = TRUE, full.names = TRUE)
 raw_new <- raw_new[grepl("mock-new", raw_new)]
 check("before coding: every text answered (2 runs x 40), nothing scored",
       any(grepl("No hand codes yet", out)) && sum(vapply(raw_new, function(f) length(readLines(f)), 0L)) == 80)
@@ -164,7 +164,35 @@ check("invalid_or_failed counts every failed text (40), answered none",
       ok_run && sel4$invalid_or_failed[sel4$model == "mock-broken"] == 40 && sel4$invalid_or_failed[sel4$model == "mock-good"] == 0)
 check("failures reported: 40 failed calls per run, with the error",
       ok_run && all(fl$failed_calls[fl$model == "mock-broken"] == 40) && nrow(fl[fl$model == "mock-broken", ]) == 2 &&
-        all(grepl("does not exist", fl$top_error[fl$model == "mock-broken"])) && any(grepl("Failed or unusable answers", out_f)))
+        all(grepl("does not exist", fl$top_error[fl$model == "mock-broken"])) && any(grepl("without a usable answer", out_f)))
+
+# 7. Hand-coded texts the models never saw (coded on another sample): named as not sent, counted as misses
+extra <- coding[1:5, ]; extra$id <- sprintf("t1_new%02d", 1:5); extra$row <- 41:45
+coded_extra <- file.path(tmp, "hand_coding_extra.xlsx"); write.xlsx(list(coding = rbind(coding, extra)), coded_extra)
+Sys.sleep(1.1)
+out_x <- run_sample("--coded", coded_extra, "--models", file.path(tmp, "models.csv"), "--only", "mock-good", "--iterations", "2", "--score-only")
+fx <- read_csv(file.path(latest(), "failures.csv"), show_col_types = FALSE)
+sx <- read_csv(file.path(latest(), "selection.csv"), show_col_types = FALSE)
+check("--score-only: 5 texts never sent are reported per run and counted as failed",
+      nrow(fx) == 2 && all(fx$not_sent == 5) && all(fx$failed_calls == 0) && sx$invalid_or_failed == 5 &&
+        any(grepl("texts not yet sent", out_x)))
+
+# 8. Responses saved under work_root before 6 Dec are copied to outputs/ and not sent again
+tmp2 <- file.path(tmp, "moved"); dir.create(file.path(tmp2, "work", "model_selection"), recursive = TRUE)
+file.copy(file.path(tmp, "outputs", "model_selection", "raw"), file.path(tmp2, "work", "model_selection"), recursive = TRUE)
+cfg2 <- file.path(tmp2, "paths.yaml")
+writeLines(c(sprintf('work_root: "%s"', file.path(tmp2, "work")), sprintf('outputs_root: "%s"', file.path(tmp2, "outputs")),
+             sprintf('source_root: "%s"', tmp2)), cfg2)
+out_m <- system2(file.path(R.home("bin"), "Rscript"), c(file.path(repo, "scripts", "05_model_selection.R"), "--config", cfg2,
+                 "--coded", coded, "--models", file.path(tmp, "models.csv"), "--only", "mock-good", "--iterations", "2"),
+                 stdout = TRUE, stderr = TRUE, env = "LC_ALL=C.UTF-8")
+new_raw <- list.files(file.path(tmp2, "outputs", "model_selection", "raw"), "jsonl$", recursive = TRUE, full.names = TRUE)
+old_raw <- list.files(file.path(tmp2, "work", "model_selection", "raw"), "jsonl$", recursive = TRUE, full.names = TRUE)
+runs2 <- grep("/[0-9]{8}_[0-9]{6}$", list.dirs(file.path(tmp2, "outputs", "model_selection"), recursive = FALSE), value = TRUE)
+check("old responses copied to outputs/ (originals kept), nothing sent again, the run written to outputs/",
+      any(grepl("Copied [0-9]+ saved response file", out_m)) && length(old_raw) > 0 && length(new_raw) == length(old_raw) &&
+        identical(unname(tools::md5sum(sort(new_raw))), unname(tools::md5sum(sort(old_raw)))) && length(runs2) == 1 &&
+        nrow(read_csv(file.path(runs2, "failures.csv"), show_col_types = FALSE)) == 0)
 
 cat(if (fails) sprintf("%d test(s) failed\n", fails) else "All tests passed.\n")
 quit(status = if (fails) 1 else 0)

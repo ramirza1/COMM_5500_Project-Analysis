@@ -25,7 +25,7 @@
 #
 # Reads: config/allocation.csv, config/subreddits.csv, config/codebook_v1.csv (the dropdown lists);
 #        <source_root>/ai_texts/ (05_ai_texts.py) and <source_root>/bots/latest/bot_ids.parquet (read-only).
-# Writes <work_root>/hand_coding/<YYYYMMDD_HHMMSS>_<label>/, copied to <outputs_root>/hand_coding/ (outside Git):
+# Writes <outputs_root>/hand_coding/<YYYYMMDD_HHMMSS>_<label>/ (outputs/ in the project folder by default; Git ignores it):
 #   hand_coding.xlsx   sheet "coding": one row per text (subreddit, kind, period, title, text) and the coding
 #                      columns with dropdowns; "instructions"; "codebook" (every code with its description); a
 #                      hidden "lists" sheet that feeds the dropdowns
@@ -271,7 +271,7 @@ freezePane(wb, "coding", firstRow = TRUE)
 setColWidths(wb, "instructions", cols = 1, widths = 140)
 setColWidths(wb, "codebook", cols = 1:5, widths = c(10, 22, 40, 28, 100))
 
-root <- file.path(cfg$work_root, "hand_coding")
+root <- file.path(outputs_root, "hand_coding")
 run_dir <- file.path(root, paste0(format(started, "%Y%m%d_%H%M%S"), "_", label))
 dir.create(run_dir, recursive = TRUE)
 saveWorkbook(wb, file.path(run_dir, "hand_coding.xlsx"))
@@ -284,9 +284,6 @@ write_json(list(
   by_tier = as.list(table(sample$tier)), by_kind = as.list(table(sample$kind)), excluded_ids_file = exclude_path,
   codebook = "config/codebook_v1.csv"), file.path(run_dir, "sample_info.json"), auto_unbox = TRUE, pretty = TRUE)
 
-shared <- file.path(outputs_root, "hand_coding", basename(run_dir))
-dir.create(shared, recursive = TRUE, showWarnings = FALSE)
-invisible(file.copy(list.files(run_dir, full.names = TRUE), shared, overwrite = TRUE))
 short <- report[report$drawn < report$wanted, ]
 cat(sprintf("%d texts drawn (%d wanted) -> %s\n", nrow(sample), n_total, file.path(run_dir, "hand_coding.xlsx")))
 if (nrow(short)) cat(sprintf("%d cell(s) had too few eligible texts: see cells.csv\n", nrow(short)))
