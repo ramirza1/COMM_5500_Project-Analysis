@@ -62,6 +62,8 @@
 #                          run, Pareto frontier, the choice
 #   metrics_by_model.csv   every metric, mean over runs; metrics_by_run.csv: per run; consistency.csv
 #   predictions.csv        every parsed response (one row per model, run and text); pareto.png; run_info.json
+#   failures.csv           per model and run: failed calls and answers that are not valid JSON, with the commonest
+#                          error (also printed). A model with no usable answers gets no score and is never chosen
 #
 # Packages: install.packages(c("httr2", "jsonlite", "openxlsx", "dplyr", "readr", "tidyr", "ggplot2", "yaml", "openssl"))
 
@@ -256,6 +258,7 @@ read_raw <- function(f) {
 
 # The mock provider (tests only): answers from the hand codes, right with probability q (api_model "mock-<q>")
 mock_response <- function(m, it, k) {
+  if (m$api_model == "mock-fail") return(list(ok = FALSE, status = 404, error = "mock: the model does not exist"))
   q <- as.numeric(sub("^mock-", "", m$api_model)); g <- gold[gold$id == it$id, ]
   if (!nrow(g)) g <- tibble(relevant = TRUE, topics = list("ai_art"), targets = list("ai_technology"),
                             valence = list(c(ai_technology = "negative")), emotion = "anger",
@@ -363,9 +366,25 @@ if (!length(recs)) stop("No saved responses for these models and this prompt ver
 pred <- bind_rows(lapply(recs, function(r) { p <- parse_one(r); as_tibble(lapply(p, function(v) if (is.list(v)) v else v)) }))
 pred <- pred |> group_by(model, iteration, id) |> slice_tail(n = 1) |> ungroup()   # the latest answer per text
 
+# Failed calls (saved, retried on the next run without --score-only) and answers that are not valid JSON
+failures <- pred |> group_by(model, iteration) |>
+  summarise(texts = n(), failed_calls = sum(!ok), not_valid_json = sum(ok & !valid),
+            top_error = { e <- c(error[!ok], problems[ok & !valid]); e <- e[!is.na(e)]
+                          if (length(e)) { t <- sort(table(substr(e, 1, 160)), decreasing = TRUE); names(t)[1] } else NA_character_ },
+            .groups = "drop") |>
+  filter(failed_calls + not_valid_json > 0)
+missing_runs <- anti_join(tidyr::expand_grid(model = models$model, iteration = seq_len(iterations)),
+                          distinct(pred, model, iteration), by = c("model", "iteration"))
+if (nrow(failures)) {
+  cat("\nFailed or unusable answers (rerun without --score-only to retry failed calls):\n")
+  print(as.data.frame(failures), row.names = FALSE, right = FALSE)
+}
+if (nrow(missing_runs)) cat("\nNo saved responses for:", paste0(missing_runs$model, " run ", missing_runs$iteration, collapse = ", "), "\n")
+
 # --------------------------------------------------------------------------- metrics
 
 set_f1 <- function(g, p) {                                         # micro-F1 over label sets
+  if (!length(g)) return(NA_real_)                                 # nothing to compare (e.g. every answer failed)
   tp <- sum(mapply(function(a, b) length(intersect(a, b)), g, p)); fp <- sum(lengths(p)) - tp; fn <- sum(lengths(g)) - tp
   if (tp + fp + fn == 0) return(NA_real_); 2 * tp / (2 * tp + fp + fn)
 }
@@ -395,6 +414,7 @@ band_agree <- function(g, p, bands, within = 0) {
 score_run <- function(d) {
   d <- left_join(gold, d, by = "id", suffix = c("", "_m"))
   answered <- d$valid %in% TRUE
+  ans_vec <- answered; n_answered <- sum(answered)                 # tibble() below makes 'answered' the count
   rel <- d$relevant                                               # texts the hand coder marked about AI
   none <- function(v) ifelse(answered & d$relevant_m %in% TRUE, v, list(character()))   # no answer or "not AI": no labels
   tp <- none(d$topics_m); tg <- none(d$targets_m); et <- none(d$emotion_targets_m)
@@ -404,11 +424,11 @@ score_run <- function(d) {
     if (length(t)) data.frame(g = unname(g[t]), p = unname(p[t])) else NULL
   }))
   tibble(
-    texts = nrow(d), answered = sum(answered), invalid_or_failed = sum(!answered), rule_problems = sum(!is.na(d$problems)),
+    texts = nrow(d), answered = n_answered, invalid_or_failed = nrow(d) - n_answered, rule_problems = sum(!is.na(d$problems)),
     relevant_accuracy = mean(d$relevant == d$relevant_m, na.rm = TRUE), relevant_mcc = mcc(d$relevant, d$relevant_m),
     topics_micro_f1 = set_f1(d$topics[rel], tp[rel]), topics_macro_f1 = macro_f1_sets(d$topics[rel], tp[rel]),
     topics_jaccard = jaccard(d$topics[rel], tp[rel]),
-    proposed_new_topics = sum(!is.na(d$proposed_new_topic) & answered),
+    proposed_new_topics = sum(!is.na(d$proposed_new_topic) & ans_vec),
     targets_micro_f1 = set_f1(d$targets[rel], tg[rel]), targets_jaccard = jaccard(d$targets[rel], tg[rel]),
     emotion_accuracy = mean(d$emotion[rel] == em[rel], na.rm = TRUE),
     emotion_macro_f1 = macro_f1_sets(lapply(d$emotion[rel], function(x) if (is.na(x)) character() else x),
@@ -433,16 +453,18 @@ by_run <- pred |> group_by(model, iteration) |> group_modify(~ score_run(.x)) |>
 missing <- setdiff(score_metrics, names(by_run))
 if (length(missing)) stop("Unknown --score metric(s): ", paste(missing, collapse = ", "))
 by_run$score <- rowMeans(by_run[score_metrics], na.rm = TRUE)
+by_run <- mutate(by_run, across(where(is.double), ~ ifelse(is.nan(.x), NA_real_, .x)))   # no answers: NA, not NaN
 by_run <- left_join(by_run, models |> select(model, input_per_m, output_per_m, batch_input_per_m, batch_output_per_m), by = "model") |>
   mutate(cost = (input_tokens * input_per_m + output_tokens * output_per_m) / 1e6,
-         cost_per_text = cost / answered,
-         projected_full_run_batch = full_n * ((input_tokens / answered) * batch_input_per_m +
-                                                (output_tokens / answered) * batch_output_per_m) / 1e6)
+         cost_per_text = if_else(answered > 0, cost / answered, NA_real_),
+         projected_full_run_batch = if_else(answered > 0, full_n * ((input_tokens / answered) * batch_input_per_m +
+                                                (output_tokens / answered) * batch_output_per_m) / 1e6, NA_real_))
 
 by_model <- by_run |> group_by(model) |>
-  summarise(runs = n(), score_min = min(score), score_max = max(score),
+  summarise(runs = n(), score_min = suppressWarnings(min(score, na.rm = TRUE)), score_max = suppressWarnings(max(score, na.rm = TRUE)),
             across(c(score, where(is.numeric) & !any_of(c("iteration", "runs", "score_min", "score_max"))), ~ mean(.x, na.rm = TRUE)),
-            .groups = "drop")
+            .groups = "drop") |>
+  mutate(across(where(is.double), ~ ifelse(is.nan(.x) | is.infinite(.x), NA_real_, .x)))
 consistency <- pred |> filter(valid) |> group_by(model, id) |>
   summarise(runs = n(), same_emotion = n_distinct(emotion_m) == 1,
             same_topics = n_distinct(vapply(topics_m, function(x) paste(sort(x), collapse = "|"), "")) == 1, .groups = "drop") |>
@@ -451,12 +473,15 @@ consistency <- pred |> filter(valid) |> group_by(model, id) |>
 
 # Choice: cheapest model meeting the threshold; Pareto frontier = no other model both scores higher and costs less
 sel <- by_model |>
-  transmute(model, score, score_min, score_max, meets_threshold = score >= threshold, cost_per_text,
+  transmute(model, score, score_min, score_max, meets_threshold = !is.na(score) & score >= threshold, cost_per_text,
             projected_full_run_batch, invalid_or_failed, rule_problems) |>
   arrange(projected_full_run_batch)
-sel$pareto_frontier <- vapply(seq_len(nrow(sel)), function(i)
-  !any(sel$score > sel$score[i] & sel$projected_full_run_batch <= sel$projected_full_run_batch[i]) &
-    !any(sel$score >= sel$score[i] & sel$projected_full_run_batch < sel$projected_full_run_batch[i]), TRUE)
+sel$pareto_frontier <- vapply(seq_len(nrow(sel)), function(i) {   # models with no usable answers are left off
+  if (is.na(sel$score[i]) || is.na(sel$projected_full_run_batch[i])) return(FALSE)
+  o <- sel[-i, ][!is.na(sel$score[-i]) & !is.na(sel$projected_full_run_batch[-i]), ]
+  !any(o$score > sel$score[i] & o$projected_full_run_batch <= sel$projected_full_run_batch[i]) &
+    !any(o$score >= sel$score[i] & o$projected_full_run_batch < sel$projected_full_run_batch[i])
+}, TRUE)
 chosen <- sel$model[sel$meets_threshold][1]
 sel$chosen <- sel$model %in% chosen
 sel <- left_join(sel, consistency |> select(model, same_emotion_every_run, same_topics_every_run), by = "model")
@@ -473,8 +498,9 @@ write_csv(by_run, file.path(run_dir, "metrics_by_run.csv"))
 write_csv(by_model, file.path(run_dir, "metrics_by_model.csv"))
 write_csv(consistency, file.path(run_dir, "consistency.csv"))
 write_csv(sel, file.path(run_dir, "selection.csv"))
+write_csv(failures, file.path(run_dir, "failures.csv"))
 
-p <- ggplot(sel, aes(projected_full_run_batch, score)) +
+p <- ggplot(filter(sel, !is.na(score), !is.na(projected_full_run_batch)), aes(projected_full_run_batch, score)) +
   geom_hline(yintercept = threshold, linetype = "dashed", colour = "grey50") +
   geom_errorbar(aes(ymin = score_min, ymax = score_max), width = 0, colour = "grey60") +
   geom_point(aes(colour = pareto_frontier, shape = chosen), size = 3) +
@@ -499,7 +525,7 @@ shared <- file.path(outputs_root, "model_selection", basename(run_dir))
 dir.create(shared, recursive = TRUE, showWarnings = FALSE)
 invisible(file.copy(list.files(run_dir, full.names = TRUE), shared, overwrite = TRUE))
 
-print(as.data.frame(sel |> transmute(model, score = round(score, 3), meets = meets_threshold,
+print(as.data.frame(sel |> transmute(model, score = round(score, 3), meets = meets_threshold, failed = invalid_or_failed,
                                      per_text = round(cost_per_text, 5), full_run = round(projected_full_run_batch),
                                      frontier = pareto_frontier, chosen)), row.names = FALSE)
 cat(if (length(chosen) && !is.na(chosen)) sprintf("\nChosen: %s (cheapest with score >= %.2f)\n", chosen, threshold)
