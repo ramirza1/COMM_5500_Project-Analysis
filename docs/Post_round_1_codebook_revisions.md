@@ -7,6 +7,8 @@ Arousal: "neutral" to "moderate"
 
 This is a change I've manually made in the current codebook, including data validation. Make corresponding changes to the script that generates the codebook, as well as future versions of the codebook (e.g., if we bring in a secondary coder at a later stage).
 
+Clarification — Arousal in the absence of a discrete emotion: Remove the requirement that arousal must be very low when emotion = none. Arousal should be assessed independently of discrete emotion classification. A text may exhibit emphasis, agitation or emotional activation without expressing a sufficiently identifiable discrete emotion. Conversely, strong positive or negative valence does not necessarily imply high arousal. Assign arousal based on the degree of activation expressed in the text rather than the presence or intensity of a particular emotion.
+
 **REVISION 1 (row 4)**
 
 "Hmmm. Interesting. If this photo and description are truthful, then this Target location was indeed marketing to teens. So a "false" conclusion is not wholly accurate. This is actually the first time that anybody has ever provided anything when I've asked for evidence to dispute a claim from Snopes. I've asked that question roughly a dozen times in the past few years. So thank you for that link. I still maintain that Snopes is the most trustworthy fact-checking source that I know. But there can't be a perfectly accurate source where the writers are humans. Maybe AI might change that. Cheers!"
