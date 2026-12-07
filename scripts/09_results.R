@@ -14,8 +14,9 @@
 # more than 100% (normalised only in the composition figure). Valence: a text's valence is the mean over its targets,
 # averaged over texts; valence toward a target uses the texts that evaluate it. Arousal is per text.
 #
-# Writes <outputs_root>/results/<run name>/: tables/*.csv, figures/*.png, README.md (what each one shows). Heatmap
-# cells with fewer than --min-n texts are left grey and unlabelled.
+# Writes <outputs_root>/figures/R*.png, <outputs_root>/tables/*.csv and <outputs_root>/results_index.md (what each one
+# shows), short paths because Windows cuts file names past 260 characters. Heatmap cells with fewer than --min-n texts
+# are left grey and unlabelled. --subreddits: the subreddit config (series starts; default config/subreddits.csv).
 #
 # Packages: install.packages(c("arrow", "dplyr", "tidyr", "readr", "yaml", "jsonlite", "ggplot2", "scales")); "ggrepel"
 # (optional) keeps scatterplot labels apart
@@ -31,11 +32,11 @@ cfg <- yaml::read_yaml(opt("config", file.path(repo, "config", "paths.yaml")))
 outputs_root <- if (!is.null(cfg$outputs_root)) cfg$outputs_root else file.path(repo, "outputs")
 run_dir <- full_run_dir(repo, outputs_root, opt("run"))
 MIN_N <- as.integer(opt("min-n", "30"))
-out <- file.path(outputs_root, "results", basename(run_dir))
+out <- outputs_root
 dir.create(file.path(out, "tables"), recursive = TRUE, showWarnings = FALSE)
 dir.create(file.path(out, "figures"), recursive = TRUE, showWarnings = FALSE)
 t0 <- Sys.time()
-fr <- load_full_run(run_dir, repo)
+fr <- load_full_run(run_dir, repo, opt("subreddits", file.path(repo, "config", "subreddits.csv")))
 cb <- fr$codebook
 cat(sprintf("%s texts; weighting and estimating\n", format(nrow(fr$texts), big.mark = ",")))
 
@@ -71,6 +72,7 @@ registry <- list()
 reg <- function(file, what) registry[[length(registry) + 1]] <<- c(file = file, what = what)
 save_tbl <- function(d, name, what) { write_csv(d, file.path(out, "tables", paste0(name, ".csv")), na = ""); reg(paste0("tables/", name, ".csv"), what) }
 save_fig <- function(p, name, w, h, what) {
+  name <- paste0("R", name)                                         # R: results (F*: the descriptive figures)
   ggsave(file.path(out, "figures", paste0(name, ".png")), p, width = w, height = h, dpi = 300, bg = "white")
   reg(paste0("figures/", name, ".png"), what)
 }
@@ -247,7 +249,8 @@ scatter_va <- function(d, xcol, title, file, what, caption, label_prefix = "") {
   p <- ggplot(d, aes(.data[[xcol]], arousal)) +
     geom_vline(xintercept = 0, colour = "grey75", linewidth = 0.3) +
     geom_errorbar(aes(ymin = arousal_lo, ymax = arousal_hi), width = 0, colour = "grey60", linewidth = 0.3) +
-    geom_errorbarh(aes(xmin = .data[[paste0(xcol, "_lo")]], xmax = .data[[paste0(xcol, "_hi")]]), height = 0, colour = "grey60", linewidth = 0.3) +
+    geom_errorbar(aes(xmin = .data[[paste0(xcol, "_lo")]], xmax = .data[[paste0(xcol, "_hi")]]), width = 0, orientation = "y",
+                  colour = "grey60", linewidth = 0.3) +
     geom_point(aes(size = n), colour = "#0077BB", alpha = 0.85) +
     (if (requireNamespace("ggrepel", quietly = TRUE))
        ggrepel::geom_text_repel(aes(label = paste0(label_prefix, unit)), size = 2.5, min.segment.length = 0.2, seed = 1,
@@ -294,11 +297,12 @@ p <- ggplot(va_cs |> filter(n >= MIN_N) |> mutate(measure = factor(VA_LABEL[meas
 save_fig(p, "15_valence_arousal_case_studies", 7.2, 5.4, "Arousal, valence, valence toward AI technology and AI companies over time, three case studies")
 
 d26 <- cat_t |> filter(ai, period == "2026 (Jan-Oct)")
-hist_w <- function(v, w, breaks) { h <- tapply(w, cut(v, breaks, include.lowest = TRUE), sum); tibble(bin = names(h), share = as.numeric(h) / sum(w[!is.na(v)])) }
+hist_w <- function(v, w, breaks) { h <- tapply(w, cut(v, breaks, include.lowest = TRUE), sum); h[is.na(h)] <- 0
+                                    tibble(bin = names(h), share = as.numeric(h) / sum(w[!is.na(v)])) }
 hv <- hist_w(d26$valence_ai_technology, d26$w, seq(-1, 1, 0.1)) |> mutate(mid = seq(-0.95, 0.95, 0.1), measure = VA_LABEL["valence_ai_technology"])
 ha <- hist_w(d26$arousal, d26$w, seq(0, 100, 5)) |> mutate(mid = seq(2.5, 97.5, 5), measure = VA_LABEL["arousal"])
 save_tbl(bind_rows(hv, ha) |> select(measure, bin, mid, share), "distributions_2026", "Weighted distributions, 2026: valence toward AI technology (bins of 0.1) and arousal (bins of 5)")
-p <- ggplot(bind_rows(hv, ha), aes(mid, share)) + geom_col(fill = "#555555", width = NULL) + facet_wrap(~ measure, scales = "free_x") +
+p <- ggplot(bind_rows(hv, ha), aes(mid, share)) + geom_col(fill = "#555555") + facet_wrap(~ measure, scales = "free_x") +
   scale_y_continuous(labels = pct) + labs(title = "Distributions in 2026", x = NULL, y = "Share of texts",
                                           caption = cap_cat(sprintf(" 2026 (Jan-Oct): %s texts about AI; valence toward AI technology: %s texts.",
                                                                     format(nrow(d26), big.mark = ","), format(sum(!is.na(d26$valence_ai_technology)), big.mark = ",")))) + th
@@ -399,6 +403,6 @@ writeLines(c(sprintf("# Results of the full run: %s", basename(run_dir)), "",
              "category by its category-tier texts; scripts/full_run_data.R). Shares are of texts about AI; topics can",
              sprintf("overlap. Every table has est, se, 95%% interval (lo, hi) and n (texts in the sample). Heatmap cells under %d texts are grey.", MIN_N), "",
              "| File | What it shows |", "|---|---|", sprintf("| `%s` | %s |", reg_d$file, reg_d$what)),
-           file.path(out, "README.md"))
+           file.path(out, "results_index.md"))
 cat(sprintf("%d tables and %d figures in %.0f s\n-> %s\n", sum(grepl("^tables", reg_d$file)), sum(grepl("^figures", reg_d$file)),
             as.numeric(difftime(Sys.time(), t0, units = "secs")), out))

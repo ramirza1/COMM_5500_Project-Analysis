@@ -11,10 +11,12 @@
 #   2,700 (r/gadgets texts); category-tier r/antiai and r/technology texts are out of the frame.
 #   Every AI-communities text about AI has topic coding_with_ai; no other text has it. truth_coding: its weighted
 #   share among texts about AI per period, worked out here independently of scripts/full_run_data.R.
+#   Series starts (subreddits.csv written beside the run): r/accelerate from 2024-01, so its cells before ChatGPT and
+#   in Dec 2022-2023 (texts drawn, and one cell with nothing drawn) are out, and AI communities' N there is 5,700.
 #   antiai's valence toward AI technology is -0.8, accelerate's +0.8, the rest 0; arousal 80 in antiai, 30 elsewhere.
 #   One text has no valid answer; texts in Tech are 90% about AI, AI communities 70%.
 
-make_fake_full_run <- function(dir, repo, seed = 3) {
+make_fake_full_run <- function(dir, repo, seed = 3, starts = c(accelerate = "2024-01")) {
   suppressPackageStartupMessages({ library(dplyr); library(readr); library(arrow); library(jsonlite) })
   set.seed(seed)
   dir.create(dir, recursive = TRUE, showWarnings = FALSE)
@@ -87,14 +89,20 @@ make_fake_full_run <- function(dir, repo, seed = 3) {
   write_json(list(model = "claude-haiku-5-5", codebook = "config/codebook_v2.csv", texts = nrow(cls), input_tokens = 6000 * nrow(cls),
                   cached_tokens = 5000 * nrow(cls), output_tokens = 150 * nrow(cls), cost_at_batch_prices = 1.23),
              file.path(dir, "run_info.json"), auto_unbox = TRUE)
+  subs_file <- file.path(dirname(dir), "subreddits.csv")
+  write_csv(tibble(subreddit = c("antiai", "accelerate", "ChatGPT", "technology", "gadgets", "jobs"),
+                   category = c("AI communities", "AI communities", "AI communities", "Tech", "Tech", "Work and creative"),
+                   series_start = unname(c(starts, character(0))[c("antiai", "accelerate", "ChatGPT", "technology", "gadgets", "jobs")])),
+            subs_file, na = "")
   # the truth under the combined design, worked out directly
   x$ai <- ai
+  st <- starts[x$subreddit]; x <- x[is.na(st) | x$month >= st, ]                # before a series start: out
   focal <- x |> filter(tier == "focal", valid) |> group_by(group, kind, cell) |> mutate(w = (if (first(kind) == "comment") 3000 else 300) / n()) |> ungroup()
   remd <- x |> filter(tier == "category", valid, subreddit %in% c("ChatGPT", "gadgets")) |> group_by(group, cell) |>
     mutate(w = (if (first(group) == "AI communities") 2400 else 2700) / n()) |> ungroup()
   fr <- bind_rows(focal, remd)
   truth <- fr |> filter(ai) |> group_by(period) |>
     summarise(share_coding = sum(w[category == "AI communities"]) / sum(w), .groups = "drop")
-  list(n = nrow(cls), n_valid = sum(cls$valid), n_ai = sum(ai), truth_coding = truth,
+  list(n = nrow(cls), n_valid = sum(cls$valid), n_ai = sum(ai), truth_coding = truth, subs_file = subs_file,
        weights_by_category = fr |> group_by(category, period) |> summarise(W = sum(w), .groups = "drop"))
 }

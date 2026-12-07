@@ -13,6 +13,9 @@
 #                     texts' months), represented by the category-tier texts from non-focal subreddit-kinds, weight
 #                     N_rem / their valid answers
 # Category-tier texts from focal subreddit-kinds are left out (in_frame FALSE): their population is the focal strata's.
+# Before a subreddit's series_start (config/subreddits.csv: r/antiai 2025-03, r/accelerate 2025-01, ...) it did not
+# exist as the community studied: its texts from earlier months are left out, and focal cells that end before it are
+# dropped, with their N taken off the category's N too.
 # Caveat: category cells drew keyword matches only, while the AI communities' N counts every text, so the AI
 # communities outside the five focal ones are represented by their keyword-matched texts.
 # Intervals: Taylor linearisation of a weighted mean (a ratio) with these strata, units outside the domain set to
@@ -50,7 +53,7 @@ full_run_dir <- function(repo, outputs_root, run = NULL) {
 #   topics   one row per text and topic (idem)
 #   cells    cells.csv with n_in_run and n_valid
 #   codebook codebook_<v>.csv; info: run_info.json
-load_full_run <- function(run_dir, repo) {
+load_full_run <- function(run_dir, repo, subs_file = file.path(repo, "config", "subreddits.csv")) {
   need <- c("classifications.parquet", "targets.csv", "topics.csv", "cells.csv")
   miss <- need[!file.exists(file.path(run_dir, need))]
   if (length(miss)) stop("Not in ", run_dir, ": ", paste(miss, collapse = ", "))
@@ -69,6 +72,18 @@ load_full_run <- function(run_dir, repo) {
                   broad = unname(BROAD[category]),
                   quarter = paste0(substr(month, 1, 4), "Q", (as.integer(substr(month, 6, 7)) - 1) %/% 3 + 1))
   cells <- cells |> dplyr::mutate(stratum = paste(tier, group, kind, cell, sep = " | "))
+  # Series starts: texts before them are out; focal cells that end before them are out (with their N)
+  subs <- readr::read_csv(subs_file, col_types = readr::cols(.default = "c"), na = character())
+  start <- setNames(subs$series_start, tolower(subs$subreddit)); start <- start[!is.na(start) & nzchar(start)]
+  st_txt <- unname(start[tolower(cls$subreddit)])
+  cls$before_start <- !is.na(st_txt) & cls$month < st_txt
+  q_last <- function(cell) paste0(substr(cell, 1, 4), "-", sprintf("%02d", as.integer(substr(cell, 6, 6)) * 3))
+  q_mid <- function(cell) paste0(substr(cell, 1, 4), "-", sprintf("%02d", as.integer(substr(cell, 6, 6)) * 3 - 1))
+  cell_last <- function(unit, cell) { out <- PERIODS$last[match(cell, PERIODS$period)]; q <- unit == "quarter"
+                                      out[q] <- q_last(cell[q]); out }
+  cell_period <- function(unit, cell) { out <- cell; q <- unit == "quarter"; out[q] <- period_of(q_mid(cell[q])); out }
+  st_cell <- unname(start[tolower(cells$group)])
+  cells$out_of_window <- cells$tier == "focal" & !is.na(st_cell) & cell_last(cells$cell_unit, cells$cell) < st_cell
   per_cell <- cls |> dplyr::group_by(stratum) |>
     dplyr::summarise(n_in_run = dplyr::n(), n_valid = sum(valid %in% TRUE), .groups = "drop")
   cells <- dplyr::left_join(cells, per_cell, by = "stratum") |>
@@ -77,24 +92,31 @@ load_full_run <- function(run_dir, repo) {
   # The combined design (see the top of this file)
   fk <- cells |> dplyr::filter(tier == "focal") |> dplyr::distinct(sub = tolower(group), kind)
   cls$focal_member <- cls$tier == "focal" | paste(tolower(cls$subreddit), paste0(cls$kind, "s")) %in% paste(fk$sub, fk$kind)
-  cls$in_frame <- cls$tier == "focal" | !cls$focal_member
+  cls$in_frame <- (cls$tier == "focal" | !cls$focal_member) & !cls$before_start
   # focal N by category and period: a period cell's N to its period; a quarter cell's split by its texts' months
   sub_cat <- dplyr::distinct(cls, sub = tolower(subreddit), category)
-  fcells <- cells |> dplyr::filter(tier == "focal") |> dplyr::mutate(sub = tolower(group)) |>
+  fcells_all <- cells |> dplyr::filter(tier == "focal") |> dplyr::mutate(sub = tolower(group)) |>
     dplyr::left_join(sub_cat, by = "sub")
-  shares <- cls |> dplyr::filter(tier == "focal") |> dplyr::count(stratum, period) |>
+  # a focal subreddit with no text in the run still needs its category: from the config
+  fcells_all$category <- dplyr::coalesce(fcells_all$category, subs$category[match(fcells_all$sub, tolower(subs$subreddit))])
+  N_out <- fcells_all |> dplyr::filter(out_of_window) |> dplyr::mutate(period = cell_period(cell_unit, cell)) |>
+    dplyr::group_by(category, period) |> dplyr::summarise(N_out_of_window = sum(N), .groups = "drop")
+  # valid answers in the frame per focal cell (texts before a series start do not count)
+  fv <- cls |> dplyr::filter(tier == "focal", in_frame) |> dplyr::group_by(stratum) |>
+    dplyr::summarise(n_valid_frame = sum(valid %in% TRUE), .groups = "drop")
+  fcells <- dplyr::filter(fcells_all, !out_of_window) |> dplyr::left_join(fv, by = "stratum") |>
+    dplyr::mutate(n_valid_frame = dplyr::coalesce(n_valid_frame, 0L))
+  shares <- cls |> dplyr::filter(tier == "focal", in_frame) |> dplyr::count(stratum, period) |>
     dplyr::group_by(stratum) |> dplyr::mutate(p = n / sum(n)) |> dplyr::ungroup() |> dplyr::select(-n)
-  fN <- fcells |> dplyr::select(stratum, category, cell_unit, cell, N, n_valid) |> dplyr::left_join(shares, by = "stratum") |>
-    dplyr::mutate(period = dplyr::coalesce(period, ifelse(cell_unit == "quarter",
-                                                          period_of(paste0(substr(cell, 1, 4), "-", sprintf("%02d", (as.integer(substr(cell, 6, 6)) - 1) * 3 + 2))),
-                                                          cell)),
-                  p = dplyr::coalesce(p, 1)) |>
+  fN <- fcells |> dplyr::select(stratum, category, cell_unit, cell, N, n_valid = n_valid_frame) |> dplyr::left_join(shares, by = "stratum") |>
+    dplyr::mutate(period = dplyr::coalesce(period, cell_period(cell_unit, cell)), p = dplyr::coalesce(p, 1)) |>
     dplyr::group_by(category, period) |>
     dplyr::summarise(N_focal = sum(N * p), N_focal_unrepresented = sum((N * p)[n_valid == 0]), .groups = "drop")
   design <- cells |> dplyr::filter(tier == "category") |> dplyr::select(category = group, period = cell, N_category = N) |>
-    dplyr::full_join(fN, by = c("category", "period")) |>
+    dplyr::full_join(fN, by = c("category", "period")) |> dplyr::left_join(N_out, by = c("category", "period")) |>
     dplyr::mutate(N_focal = dplyr::coalesce(N_focal, 0), N_focal_unrepresented = dplyr::coalesce(N_focal_unrepresented, 0),
-                  N_category = dplyr::coalesce(N_category, N_focal), N_remainder = pmax(0, N_category - N_focal))
+                  N_out_of_window = dplyr::coalesce(N_out_of_window, 0),
+                  N_category = dplyr::coalesce(N_category, N_focal) - N_out_of_window, N_remainder = pmax(0, N_category - N_focal))
   if (any(design$N_category < design$N_focal - 0.5))
     warning("Focal N above the category's N in: ", paste(with(design[design$N_category < design$N_focal - 0.5, ],
                                                             paste(category, period)), collapse = "; "), call. = FALSE)
@@ -106,7 +128,7 @@ load_full_run <- function(run_dir, repo) {
                   remainder_unrepresented = N_remainder > 0 & rem_valid == 0,
                   # what the weights can add up to: the population, less focal cells and a remainder with no valid text
                   N_represented = pmax(N_category, N_focal) - N_focal_unrepresented - ifelse(remainder_unrepresented, N_remainder, 0))
-  fstrata <- cells |> dplyr::filter(tier == "focal") |> dplyr::select(stratum, N, n_valid)
+  fstrata <- fcells |> dplyr::select(stratum, N, n_valid = n_valid_frame)
   cls <- cls |> dplyr::left_join(fstrata, by = "stratum") |>
     dplyr::left_join(dplyr::select(design, category, period, N_remainder, rem_valid),
                      by = c("group" = "category", "cell" = "period")) |>
