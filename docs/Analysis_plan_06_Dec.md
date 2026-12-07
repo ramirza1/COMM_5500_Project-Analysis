@@ -124,14 +124,14 @@ I will migrate over the relevant pieces of these scripts.
 
 Create a validation script in line with "05_model_selection.R" that runs the following open-source discrete emotions (GoEmotions, Demszky et al., 2020) and arousal-valence classification (edsi-umd/PERT-EmoPair on HuggingFace) models. Apply to the n=150 to compare with the other models, and then also draw a larger sample of 2,000 from the full 158k run. These runs provide convergent validity to complement the model selection and gold standard hand-coding. 
 
-GoEmotions has 27 emotions, so we will need to map to the 11 from our own codebook:
+GoEmotions has 28 emotions, so we will need to map to the 11 from our own codebook:
 
 "anger" -> "anger"
 "annoyance" -> "anger" (likely accompanied by lower arousal and more moderate valence relative to anger)
 "disapproval" -> "disappointment" (more moderated arousal-valence)
 "disgust" -> "disgust"
 "fear" -> "fear"
-"nervousness" -> "nervousness" (moderated arousal-valence)
+"nervousness" -> "fear" (moderated arousal-valence)
 "sadness' -> "sadness"
 "grief" -> "sadness" (accentuated arousal-valence)
 "remorse" -> "sadness" (directed target is "self")
@@ -148,6 +148,7 @@ GoEmotions has 27 emotions, so we will need to map to the 11 from our own codebo
 "optimism" -> "optimism"
 "relief" -> "relief"
 "amusement" -> "amusement"
+"desire" -> "none" (no clean code from my codebook - this is a shortcoming)
 "surprise" -> none (no clean code from my codebook - this is a shortcoming)
 "realization" -> none (this doesn't seem like an emotion, but a cognitive process) 
 "confusion" -> none (this doesn't seem like an emotion, but a cognitive process) 
@@ -156,7 +157,7 @@ GoEmotions has 27 emotions, so we will need to map to the 11 from our own codebo
 
 NOTE - The GoEmotions classifier is much more detailed, which provides richer classifications, but also greater potential noise and lower confidence given the sample size. Worth noting in limitations our overall set of classifications is more suited to the analysis, while also acknowledging a couple of the limitations (e.g., no surprise, pride, or embarrassment). 
 
-NOTE - GoEmotions provides a score for each of is emotions on very piece of text. Take the strongest label from the set of 27 as given, and then map it to my set of 11 as above. 
+NOTE - GoEmotions provides a score for each of is emotions on very piece of text. Take the strongest label from the set of 28 as given, and then map it to my set of 11 as above. 
 
 4) **Compile charts + tables for the writeup**
 
