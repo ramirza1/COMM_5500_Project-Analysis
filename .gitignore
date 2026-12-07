@@ -41,3 +41,6 @@ API_Keys.txt
 
 # Backups of hand-coded workbooks (data: never in Git)
 docs/backups/
+
+# Submission packet: outputs are made by running the scripts (the data folder is ignored above)
+submission/outputs/
