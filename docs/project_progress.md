@@ -243,6 +243,8 @@ Gathered from the work so far, each with where its numbers come from. Data limit
   which assumes the allocation's focal and category N are counted alike.
 - **Short cells.** 106 of 264 cells drew fewer texts than allocated (7,440 texts short), mostly small cells where every
   eligible text was taken; a few focal quarter cells drew none (about 15 population texts unrepresented).
+- **Series starts.** r/antiai is analysed from March 2025 and r/accelerate from January 2025, when the communities
+  began; a few earlier stray items, and the focal cells before those dates, are left out (`config/subreddits.csv`).
 - **"All communities" is mostly AI communities**, which hold about three quarters of AI texts; "outside AI
   communities" is reported alongside.
 - **Intervals** are design-based (strata of the combined design, no finite-population correction) and leave out

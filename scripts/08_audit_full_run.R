@@ -18,7 +18,8 @@
 #   9. missing data: not valid, not about AI, no target, emotion none, missing fields
 #  10. the combined design (scripts/full_run_data.R): per category and period, its N, its focal subreddit-kinds' N,
 #      the remainder and the texts that represent it; the weights add up to the category's N
-# Writes <outputs_root>/results/<run name>/audit/: audit.md (every check, with flags), one CSV per table, two figures.
+# Writes <outputs_root>/audit/: audit.md (every check, with flags), one CSV per table, two figures. --subreddits: the
+# subreddit config (series starts; default config/subreddits.csv).
 #
 # Packages: install.packages(c("arrow", "dplyr", "tidyr", "readr", "yaml", "jsonlite", "ggplot2"))
 
@@ -32,10 +33,10 @@ repo <- find_repo("08_audit_full_run.R")
 cfg <- yaml::read_yaml(opt("config", file.path(repo, "config", "paths.yaml")))
 outputs_root <- if (!is.null(cfg$outputs_root)) cfg$outputs_root else file.path(repo, "outputs")
 run_dir <- full_run_dir(repo, outputs_root, opt("run"))
-fr <- load_full_run(run_dir, repo)
+fr <- load_full_run(run_dir, repo, opt("subreddits", file.path(repo, "config", "subreddits.csv")))
 x <- fr$texts; cells <- fr$cells; tg <- fr$targets; tp <- fr$topics
 expected_n <- as.integer(opt("expected", NA))
-out <- file.path(outputs_root, "results", basename(run_dir), "audit")
+out <- file.path(outputs_root, "audit")                            # short: Windows cuts paths past 260 characters
 dir.create(out, recursive = TRUE, showWarnings = FALSE)
 
 md <- c(sprintf("# Audit of the full run: %s", basename(run_dir)), "",
@@ -196,8 +197,12 @@ say("Focal subreddits' posts and comments are represented by their focal cells; 
 say("by the category-tier texts from its other subreddits (N_remainder = N_category - N_focal). The weights of each")
 say("category and period should add up to N_represented: N_category, less any focal cell or remainder with no valid text.")
 dz <- fr$design |> arrange(match(category, CATEGORY_ORDER), match(period, PERIOD_ORDER))
-tbl(dz |> select(category, period, N_category, N_focal, N_focal_unrepresented, N_remainder, remainder_texts = rem_valid,
-                 N_represented, weights_total), "design", digits = 0)
+tbl(dz |> select(category, period, N_category, N_out_of_window, N_focal, N_focal_unrepresented, N_remainder,
+                 remainder_texts = rem_valid, N_represented, weights_total), "design", digits = 0)
+oow <- fr$cells |> filter(out_of_window)
+say("- Before a subreddit's series start (config/subreddits.csv), left out: %d focal cell(s) (%s population texts; drawn %d) and %d text(s) in the run",
+    nrow(oow), format(sum(oow$N), big.mark = ","), sum(oow$drawn), sum(x$before_start))
+if (nrow(oow)) tbl(oow |> select(group, kind, cell, N, drawn), "cells_before_series_start", digits = 0)
 unrep <- dz |> filter(remainder_unrepresented)
 unrep_total <- sum(unrep$N_remainder) + sum(dz$N_focal_unrepresented)
 say("- Population texts in strata with no valid text (focal cells with nothing drawn, remainders with no texts): %s of %s (%s) %s",
