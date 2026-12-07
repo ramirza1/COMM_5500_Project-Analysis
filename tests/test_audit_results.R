@@ -103,7 +103,7 @@ check("results: AI technology valence by focal subreddit as built (antiai -0.8, 
 em2 <- read_csv(file.path(rd, "tables", "emotions_overall.csv"), show_col_types = FALSE)
 check("results: emotion shares (weighted) add up to 100% of texts about AI", abs(sum(em2$est) - 1) < 1e-9)
 figs <- list.files(file.path(rd, "figures"), "\\.png$")
-check(sprintf("results: figures written (%d)", length(figs)), length(figs) >= 20)
+check(sprintf("results: figures written (%d)", length(figs)), length(figs) == 31 && all(c("R01b_topics_top10.png", "R07b_topics_antiai_lines.png") %in% figs))
 check("results: the index lists every table and figure; figures named R*, short enough for Windows",
       file.exists(file.path(rd, "results_index.md")) && all(startsWith(figs, "R")) && max(nchar(figs)) <= 52 &&
         all(vapply(figs, function(f) any(grepl(f, readLines(file.path(rd, "results_index.md")), fixed = TRUE)), TRUE)))
