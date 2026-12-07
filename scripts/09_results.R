@@ -4,11 +4,12 @@
 #   Rscript scripts/09_results.R                  # the run in config/full_run.yaml
 #   Rscript scripts/09_results.R --run <folder>   # another run folder;  --min-n 30: cells shown in heatmaps
 #
-# Weighting and scope (scripts/full_run_data.R): each text is weighted by its cell's N / valid answers, so estimates
-# describe the population of AI texts, not the drawn sample. Estimates for all communities, categories and broad
-# categories come from the category tier; for focal subreddits and the case studies (r/antiai, r/accelerate,
-# r/technology), from the focal tier. "All communities" is dominated by the AI communities, which hold most AI texts;
-# "Outside AI communities" is shown beside it. Every estimate has a 95% interval (strata = cells) and its unweighted n.
+# Weighting (scripts/full_run_data.R): one combined design. Focal subreddits' posts and comments are represented by
+# their focal cells; the rest of each category, per period, by the category-tier texts from its other subreddits;
+# each text weighted by its stratum's N / valid answers, so estimates describe the population of AI texts, not the
+# drawn sample. Every estimate uses this one frame (subreddit-level ones: the 17 focal subreddits). "All communities"
+# is dominated by the AI communities, which hold most AI texts; "Outside AI communities" is shown beside it. Every
+# estimate has a 95% interval (strata of the combined design) and its unweighted n.
 # Topics, emotions and flags are shares of texts about AI; a text can have several topics, so topic shares add up to
 # more than 100% (normalised only in the composition figure). Valence: a text's valence is the mean over its targets,
 # averaged over texts; valence toward a target uses the texts that evaluate it. Arousal is per text.
@@ -104,8 +105,11 @@ band_of <- function(v) as.character(cut(v, c(-Inf, -0.6, -0.2, 0.2, 0.6, Inf), l
 x$band_ai <- band_of(x$valence_ai_technology)
 for (b in BANDS) x[[paste0("b_", gsub(" ", "_", b))]] <- ifelse(is.na(x$band_ai), NA, as.numeric(x$band_ai == b))
 x$outside_ai <- ifelse(x$category == "AI communities", "AI communities", "Outside AI communities")
-cat_t <- filter(x, tier == "category"); foc <- filter(x, tier == "focal")
-ai_c <- cat_t$ai; ai_f <- foc$ai
+focal_subs <- unique(x$subreddit[x$tier == "focal"])
+x$focal_sub <- ifelse(x$subreddit %in% focal_subs, x$subreddit, NA_character_)
+fx <- filter(x, in_frame)                                         # the combined design's frame
+cat_t <- fx; foc <- fx
+ai_c <- cat_t$ai; ai_f <- foc$ai & !is.na(foc$focal_sub)
 n_cat <- sum(ai_c); n_foc <- sum(ai_f)
 lab_topics <- function(d) d |> mutate(topic = sub("^t_", "", measure), topic_label = unname(topic_label[topic]),
                                       topic_group = unname(topic_group[topic]))
@@ -116,8 +120,8 @@ scoped <- function(ys, by = character(), domain_extra = TRUE) {   # all communit
 }
 order_periods <- function(d) d |> mutate(period = factor(period, PERIOD_ORDER))
 y26 <- cat_t$period == "2026 (Jan-Oct)"
-cap_cat <- function(extra = "") paste0(WEIGHT_NOTE, " Category tier: ", format(n_cat, big.mark = ","), " texts about AI.", extra)
-cap_foc <- function(extra = "") paste0(WEIGHT_NOTE, " Focal tier: ", format(n_foc, big.mark = ","), " texts about AI.", extra)
+cap_cat <- function(extra = "") paste0(WEIGHT_NOTE, " ", format(n_cat, big.mark = ","), " texts about AI.", extra)
+cap_foc <- function(extra = "") paste0(WEIGHT_NOTE, " Focal subreddits: ", format(n_foc, big.mark = ","), " texts about AI.", extra)
 grey_note <- sprintf(" Grey: fewer than %d texts.", MIN_N)
 
 # --------------------------------------------------------------------------- 1. topics
@@ -161,14 +165,14 @@ save_tbl(t_ca |> select(category, topic, topic_label, topic_group, est, se, lo, 
 p <- heat(t_ca |> mutate(topic_label = factor(topic_label, ord)), "category", "topic_label", "Topics of texts about AI by category",
           "Share of texts about AI with each topic (%)", cap_cat(grey_note))
 save_fig(p, "05_topics_by_category", 7.2, 7, "Topic x detailed category heatmap")
-t_fo <- west(foc, tcols, "subreddit", domain = ai_f) |> lab_topics()
-sub_ord <- foc |> distinct(subreddit, category) |> mutate(category = factor(category, CATEGORY_ORDER)) |> arrange(category, subreddit) |> pull(subreddit)
+t_fo <- west(foc, tcols, "focal_sub", domain = ai_f) |> filter(!is.na(focal_sub)) |> rename(subreddit = focal_sub) |> lab_topics()
+sub_ord <- foc |> filter(!is.na(focal_sub)) |> distinct(subreddit, category) |> mutate(category = factor(category, CATEGORY_ORDER)) |> arrange(category, subreddit) |> pull(subreddit)
 save_tbl(t_fo |> select(subreddit, topic, topic_label, topic_group, est, se, lo, hi, n), "topics_by_focal_subreddit", "Topic prevalence by focal subreddit")
 p <- heat(t_fo |> mutate(topic_label = factor(topic_label, ord), subreddit = factor(paste0("r/", subreddit), paste0("r/", sub_ord))),
           "subreddit", "topic_label", "Topics of texts about AI by focal subreddit", "Share of texts about AI with each topic (%)", cap_foc(grey_note))
 save_fig(p, "06_topics_by_focal_subreddit", 7.2, 7.2, "Topic x focal subreddit heatmap (subreddits ordered by category)")
-t_cs <- west(filter(foc, subreddit %in% CASE_STUDIES), tcols, c("subreddit", "period"),
-             domain = (filter(foc, subreddit %in% CASE_STUDIES))$ai) |> lab_topics() |> order_periods()
+t_cs <- west(foc, tcols, c("focal_sub", "period"), domain = foc$ai & foc$subreddit %in% CASE_STUDIES) |>
+  filter(focal_sub %in% CASE_STUDIES) |> rename(subreddit = focal_sub) |> lab_topics() |> order_periods()
 save_tbl(t_cs |> select(subreddit, period, topic, topic_label, est, se, lo, hi, n) |> arrange(subreddit, topic, period),
          "topics_case_studies_by_period", "Topic prevalence by period in r/antiai, r/accelerate and r/technology")
 p <- heat(t_cs |> mutate(topic_label = factor(topic_label, ord), subreddit = factor(paste0("r/", subreddit), paste0("r/", CASE_STUDIES))),
@@ -194,7 +198,7 @@ p <- ggplot(comp, aes(share, rev_f(broad), fill = topic_group)) + geom_col(width
 save_fig(p, "08_topic_groups_by_broad_category", 7.2, 3.8, "Normalised composition by topic group and broad category (stacked)")
 
 newt <- x |> filter(ai, !is.na(proposed_new_topic)) |> mutate(t = tolower(trimws(proposed_new_topic))) |>
-  group_by(proposed_new_topic = t) |> summarise(texts = n(), weighted_category_tier = sum(w[tier == "category"]), .groups = "drop") |>
+  group_by(proposed_new_topic = t) |> summarise(texts = n(), weighted = sum(w, na.rm = TRUE), .groups = "drop") |>
   arrange(desc(texts))
 save_tbl(newt, "proposed_new_topics", "Proposed new topics (texts about AI that fit no topic), all of the run, by count")
 p <- ggplot(head(newt, 10) |> mutate(proposed_new_topic = factor(proposed_new_topic, rev(proposed_new_topic))), aes(texts, proposed_new_topic)) +
@@ -262,18 +266,20 @@ wide_va <- function(d, unit_col, ys = c("arousal", "text_valence", "valence_ai_t
 }
 for (lv in list(list("broad", cat_t, ai_c, "broad categories", "12", cap_cat(), ""),
                 list("category", cat_t, ai_c, "categories", "13", cap_cat(), ""),
-                list("subreddit", foc, ai_f, "focal subreddits", "14", cap_foc(), "r/"))) {
-  w <- wide_va(lv[[2]], lv[[1]], dom = lv[[3]]) |> filter(n >= MIN_N)
-  save_tbl(w |> rename(!!lv[[1]] := unit), paste0("valence_arousal_by_", if (lv[[1]] == "subreddit") "focal_subreddit" else lv[[1]]),
+                list("focal_sub", foc, ai_f, "focal subreddits", "14", cap_foc(), "r/"))) {
+  w <- wide_va(lv[[2]], lv[[1]], dom = lv[[3]]) |> filter(!is.na(unit), n >= MIN_N)
+  save_tbl(w |> rename(!!(if (lv[[1]] == "focal_sub") "subreddit" else lv[[1]]) := unit),
+           paste0("valence_arousal_by_", if (lv[[1]] == "focal_sub") "focal_subreddit" else lv[[1]]),
            paste("Mean valence (over targets and toward AI technology) and arousal by", lv[[4]]))
-  scatter_va(w, "text_valence", paste("Valence and arousal by", lv[[4]]), paste0(lv[[5]], "a_valence_arousal_", lv[[1]]),
+  fn <- if (lv[[1]] == "focal_sub") "subreddit" else lv[[1]]
+  scatter_va(w, "text_valence", paste("Valence and arousal by", lv[[4]]), paste0(lv[[5]], "a_valence_arousal_", fn),
              paste("Valence (mean over targets) vs arousal by", lv[[4]]), lv[[6]], lv[[7]])
   scatter_va(w, "valence_ai_technology", paste("Valence toward AI technology and arousal by", lv[[4]]),
-             paste0(lv[[5]], "b_valence_ai_technology_arousal_", lv[[1]]), paste("Valence toward AI technology vs arousal by", lv[[4]]), lv[[6]], lv[[7]])
+             paste0(lv[[5]], "b_valence_ai_technology_arousal_", fn), paste("Valence toward AI technology vs arousal by", lv[[4]]), lv[[6]], lv[[7]])
 }
 
-cs <- filter(foc, subreddit %in% CASE_STUDIES)
-va_cs <- west(cs, c("arousal", "text_valence", "valence_ai_technology", "valence_ai_companies"), c("subreddit", "period"), domain = cs$ai) |>
+va_cs <- west(foc, c("arousal", "text_valence", "valence_ai_technology", "valence_ai_companies"), c("focal_sub", "period"),
+              domain = foc$ai & foc$subreddit %in% CASE_STUDIES) |> filter(focal_sub %in% CASE_STUDIES) |> rename(subreddit = focal_sub) |>
   order_periods()
 save_tbl(va_cs |> select(subreddit, period, measure, est, se, lo, hi, n) |> arrange(subreddit, measure, period),
          "valence_arousal_case_studies_by_period", "Arousal and valence (overall, toward AI technology, toward AI companies) by period, three case studies")
@@ -389,8 +395,8 @@ save_tbl(bind_rows(scoped(c("seeks_information", "anti_ai_insult")) |> rename(gr
 reg_d <- bind_rows(lapply(registry, function(r) tibble(file = r[["file"]], what = r[["what"]])))
 writeLines(c(sprintf("# Results of the full run: %s", basename(run_dir)), "",
              sprintf("Written %s by `scripts/09_results.R` from `%s`.", format(Sys.time(), "%Y-%m-%d %H:%M"), run_dir), "",
-             "Weighted to the population of AI texts (each text: its cell's N / valid answers). All communities, categories and broad",
-             "categories: category tier; focal subreddits and case studies: focal tier. Shares are of texts about AI; topics can",
+             "Weighted to the population of AI texts with one combined design (focal subreddits by their focal cells, the rest of each",
+             "category by its category-tier texts; scripts/full_run_data.R). Shares are of texts about AI; topics can",
              sprintf("overlap. Every table has est, se, 95%% interval (lo, hi) and n (texts in the sample). Heatmap cells under %d texts are grey.", MIN_N), "",
              "| File | What it shows |", "|---|---|", sprintf("| `%s` | %s |", reg_d$file, reg_d$what)),
            file.path(out, "README.md"))

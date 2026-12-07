@@ -16,12 +16,21 @@ cfg <- file.path(tmp, "paths.yaml"); writeLines(sprintf('outputs_root: "%s"', fi
 # 1. Weights and the estimator
 fr <- load_full_run(run_dir, repo)
 x <- fr$texts
-wsum <- x |> filter(valid) |> group_by(stratum) |> summarise(W = sum(w), N = first(N), .groups = "drop")
-check("weights: N / valid answers, summing to N in every cell", isTRUE(all.equal(wsum$W, wsum$N)) && all(is.na(x$w[!x$valid])))
-d <- filter(x, tier == "category") |> mutate(coding = ifelse(relevant %in% TRUE, as.numeric(grepl("coding_with_ai", topics)), NA))
+wsum <- x |> filter(!is.na(w)) |> group_by(stratum) |> summarise(W = sum(w), N = first(N), .groups = "drop")
+check("weights: N / valid answers, summing to N in every stratum; none for invalid or out-of-frame texts",
+      isTRUE(all.equal(wsum$W, wsum$N)) && all(is.na(x$w[!x$valid | !x$in_frame])))
+wc <- x |> filter(!is.na(w)) |> group_by(category, period) |> summarise(W = sum(w), .groups = "drop") |>
+  left_join(truth$weights_by_category, by = c("category", "period"), suffix = c("", "_truth"))
+check("combined design: weights per category and period as worked out (AI communities 9,000, Tech 6,000, Work and creative 3,300)",
+      isTRUE(all.equal(wc$W, wc$W_truth)) && all(abs(wc$W[wc$category == "AI communities"] - 9000) < 1e-6) &&
+        all(abs(wc$W[wc$category == "Tech"] - 6000) < 1e-6) && all(abs(wc$W[wc$category == "Work and creative"] - 3300) < 1e-6))
+check("combined design: category-tier r/antiai and r/technology texts out of the frame, r/ChatGPT and r/gadgets in",
+      all(!x$in_frame[x$tier == "category" & x$subreddit %in% c("antiai", "technology")]) &&
+        all(x$in_frame[x$tier == "category" & x$subreddit %in% c("ChatGPT", "gadgets")]))
+d <- filter(x, in_frame) |> mutate(coding = ifelse(relevant %in% TRUE, as.numeric(grepl("coding_with_ai", topics)), NA))
 est <- west(d, "coding", by = "period", domain = d$relevant %in% TRUE) |> left_join(truth$truth_coding, by = "period")
-check("weighted share = the population share worked out by hand, in every period",
-      isTRUE(all.equal(est$est, est$share_coding, tolerance = 1e-9)) && all(est$est > 0.85))
+check("weighted share = the population share worked out directly, in every period",
+      isTRUE(all.equal(est$est, est$share_coding, tolerance = 1e-9)) && all(est$est > 0.4))
 check("interval: positive standard error, contains the estimate", all(est$se > 0) && all(est$lo < est$est & est$hi > est$est))
 cst <- west(tibble(y = c(1, 0, 1, 0), w = 1, stratum = "a"), "y")
 check("estimator on a simple random sample: mean 0.5, se = sqrt(var/n)", abs(cst$est - 0.5) < 1e-12 &&
@@ -29,6 +38,17 @@ check("estimator on a simple random sample: mean 0.5, se = sqrt(var/n)", abs(cst
 check("text valence: the mean of the text's targets; AI technology valence by subreddit as built",
       all(abs(x$valence_ai_technology[x$group == "antiai" & !is.na(x$valence_ai_technology)] + 0.8) < 1e-12) &&
         all(abs(x$valence_ai_technology[x$group == "accelerate" & !is.na(x$valence_ai_technology)] - 0.8) < 1e-12))
+
+dup_dir <- file.path(tmp, "dup_run"); dir.create(dup_dir)
+file.copy(list.files(run_dir, full.names = TRUE), dup_dir)
+t0 <- read_csv(file.path(dup_dir, "targets.csv"), show_col_types = FALSE, col_types = cols(id = "c", target = "c", other_name = "c"))
+one <- t0[t0$target == "ai_technology", ][1, ]
+write_csv(bind_rows(t0, mutate(one, valence = one$valence + 0.2)), file.path(dup_dir, "targets.csv"), na = "")
+frd <- load_full_run(dup_dir, repo)
+r1 <- frd$targets[frd$targets$id == one$id & frd$targets$target == "ai_technology", ]
+check("a target listed twice in a text: one row, the mean valence, times_listed 2",
+      nrow(r1) == 1 && abs(r1$valence - (one$valence + 0.1)) < 1e-9 && r1$times_listed == 2 &&
+        nrow(frd$targets_raw) == nrow(t0) + 1)
 
 # 2. The audit
 run_r <- function(script, ...) system2(file.path(R.home("bin"), "Rscript"), c(file.path(repo, "scripts", script), "--config", cfg, ...),
@@ -53,6 +73,9 @@ check("audit: emotions and none add up to every text about AI", sum(emo$texts) =
 miss <- read_csv(file.path(ad, "missing_data.csv"), show_col_types = FALSE)
 check("audit: missing data by reason (1 text without a valid answer)", miss$texts[1] == 1)
 check("audit: no false flags on clean fake data", any(grepl("Every check passed", md)))
+dz <- read_csv(file.path(ad, "design.csv"), show_col_types = FALSE)
+check("audit: design table, weights add up to each category's N", any(grepl("Weights add up to each category's N: ok", md, fixed = TRUE)) &&
+        all(abs(dz$weights_total[dz$category == "AI communities"] - 9000) < 1))
 check("audit figures", file.exists(file.path(ad, "arousal_distribution.png")) && file.exists(file.path(ad, "valence_distribution.png")))
 
 # 3. The results
