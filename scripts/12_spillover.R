@@ -76,10 +76,10 @@ x <- bind_cols(x, ind) |>
          national_politics = t_national_politics,
          either = as.numeric(politicized == 1 | national_politics == 1), non_political = 1 - either)
 for (v in c("politicized", "national_politics", "either", "non_political", paste0("t_", POLITICIZED))) x[[v]][!x$ai] <- NA
-ys <- c("politicized", "national_politics", "either", paste0("t_", POLITICIZED))
-measure_label <- function(m) ifelse(m == "politicized", "Politicized (any of the policy topics)",
-                             ifelse(m == "national_politics", "National politics", ifelse(m == "either", "Either",
-                                    unname(topic_label[sub("^t_", "", m)]))))
+ys <- c("politicized", "national_politics", "either", "non_political", paste0("t_", POLITICIZED))
+MEASURE_LAB <- c(politicized = "Politicized (any of the policy topics)", national_politics = "National politics",
+                 either = "Any of the above", non_political = "None of the above (other texts about AI)")
+measure_label <- function(m) ifelse(m %in% names(MEASURE_LAB), MEASURE_LAB[m], unname(topic_label[sub("^t_", "", m)]))
 cat(sprintf("%s texts about AI in the frame; estimating\n", format(sum(x$ai), big.mark = ",")))
 
 # --------------------------------------------------------------------------- shares
@@ -213,24 +213,35 @@ p2 <- ggplot(d2, aes(xx, share_in_non_political, colour = kind, group = kind)) +
   theme(legend.title = element_text(size = 8, face = "bold"), legend.justification = "left")
 ggsave(file.path(out, "S2_location.png"), p2, width = 6.8, height = 5, dpi = 300, bg = "white")
 
-d3 <- sh |> filter(measure %in% c(paste0("t_", POLITICIZED), "national_politics"), space %in% c(POL, NONPOL_BROAD)) |>
-  mutate(topic = factor(measure_label, rev(c("National politics", unname(topic_label[POLITICIZED])))),
-         .fill = ifelse(n >= MIN_N, est, NA_real_), .lab = ifelse(n >= MIN_N, sprintf("%.0f", 100 * est), ""),
+TOPIC_ROWS <- c("National politics", unname(topic_label[POLITICIZED]))
+SUM_ROWS <- c("Any of the above", "None of the above (other texts about AI)")
+d3 <- sh |> filter(measure %in% c(paste0("t_", POLITICIZED), "national_politics", "either", "non_political"),
+                   space %in% c(POL, NONPOL_BROAD)) |>
+  mutate(topic = factor(measure_label, rev(c(TOPIC_ROWS, SUM_ROWS))), summary = measure_label %in% SUM_ROWS,
+         .fill = ifelse(n >= MIN_N & !summary, est, NA_real_),
+         .lab = ifelse(n >= MIN_N, sprintf("%.2f", 100 * est), ""),
          space = factor(space, c(POL, NONPOL_BROAD)))
-p3 <- ggplot(d3, aes(period, topic, fill = .fill)) + geom_tile(colour = "white", linewidth = 0.4) +
-  geom_text(aes(label = .lab, colour = .fill > 0.6 * max(.fill, na.rm = TRUE)), size = 2.3, show.legend = FALSE) +
+p3 <- ggplot(d3, aes(period, topic)) +
+  geom_tile(data = filter(d3, !summary), aes(fill = .fill), colour = "white", linewidth = 0.4) +
+  geom_tile(data = filter(d3, summary), fill = "grey97", colour = "white", linewidth = 0.4) +
+  geom_text(data = filter(d3, !summary), aes(label = .lab, colour = .fill > 0.6 * max(.fill, na.rm = TRUE)), size = 1.9,
+            show.legend = FALSE) +
+  geom_text(data = filter(d3, summary), aes(label = .lab), size = 1.9, fontface = "bold", colour = "grey15") +
+  geom_hline(yintercept = length(SUM_ROWS) + 0.5, colour = "grey30", linewidth = 0.5) +
   facet_wrap(~space, ncol = 3) +
   scale_colour_manual(values = c(`TRUE` = "white", `FALSE` = "grey15"), na.value = "grey15") +
   scale_fill_gradient(low = "#F3F6FA", high = "#1F4E79", na.value = "grey92", labels = pct, limits = c(0, NA),
-                      name = "Share of texts about AI",
+                      name = "Share of texts about AI (topic rows)",
                       guide = guide_colourbar(title.position = "top", barwidth = unit(6, "cm"), barheight = unit(0.25, "cm"))) +
+  scale_y_discrete(limits = rev(c(TOPIC_ROWS, SUM_ROWS))) +
   scale_x_discrete(labels = function(v) ifelse(v %in% names(PERIOD_LAB), PERIOD_LAB[v], v)) +
   labs(title = "Political topics of texts about AI, by space and period",
-       subtitle = "Share of texts about AI with each topic (%)", x = NULL, y = NULL,
-       caption = cap(sprintf("Grey: fewer than %d texts.", MIN_N))) + th +
+       subtitle = paste0("% of texts about AI with each topic. A text can have several topics, so the topic rows overlap;\n",
+                         "below the line, texts with any of them and texts with none add up to 100%."), x = NULL, y = NULL,
+       caption = cap(sprintf("Grey cells: fewer than %d texts.", MIN_N))) + th +
   theme(axis.line = element_blank(), axis.ticks = element_blank(), axis.text.x = element_text(size = 6.5, lineheight = 0.9),
         legend.title = element_text(size = 7.5))
-ggsave(file.path(out, "S3_topics_by_space.png"), p3, width = 9, height = 6, dpi = 300, bg = "white")
+ggsave(file.path(out, "S3_topics_by_space.png"), p3, width = 10, height = 7, dpi = 300, bg = "white")
 
 jsonlite::write_json(list(started = format(started), finished = format(Sys.time()), run = run_dir, politicized = POLITICIZED,
                           min_n = MIN_N, texts_about_ai = sum(x$ai)), file.path(out, "run_info.json"), auto_unbox = TRUE, pretty = TRUE)

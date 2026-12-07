@@ -45,6 +45,8 @@ check("share: national politics in political subreddits, 2024", nrow(e) == 1 && 
 np <- x |> filter(ai, space %in% c("Tech", "State and local", "Environment", "Work and creative", "AskReddit"), period == "2025")
 e <- sh |> filter(space == "Non-political subreddits", period == "2025", measure == "politicized")
 check("share: pooled non-political subreddits (here Tech only), 2025", nrow(e) == 1 && abs(e$est - wmean(np, "politicized")) < 1e-9)
+ad <- sh |> filter(measure %in% c("either", "non_political")) |> group_by(space, period) |> summarise(t = sum(est), k = n(), .groups = "drop")
+check("share: any political topic + none add up to 100% in every space and period", all(ad$k == 2) && all(abs(ad$t - 1) < 1e-9))
 pn <- sh |> filter(measure == "politicized", space %in% c("Non-political subreddits", "Tech")) |>
   select(space, period, n) |> tidyr::pivot_wider(names_from = space, values_from = n)
 check("share: AI communities in the tables, not in the pooled non-political space (here pooled = Tech exactly)",
