@@ -29,30 +29,30 @@ pol_topics <- c("law_regulation", "data_centers", "labor_automation", "economy_c
 fr <- load_full_run(run_dir, repo, truth$subs_file)
 x <- fr$texts |> filter(in_frame, !is.na(w)) |>
   mutate(ai = relevant %in% TRUE,
-         politicised = sapply(strsplit(coalesce(topics, ""), ";\\s*"), function(p) any(p %in% pol_topics)),
+         politicized = sapply(strsplit(coalesce(topics, ""), ";\\s*"), function(p) any(p %in% pol_topics)),
          national = grepl("national_politics", coalesce(topics, "")),
          space = ifelse(broad == "Politics", "Political subreddits", broad))
 wmean <- function(d, v) sum(d$w * d[[v]]) / sum(d$w)
 
 sh <- read_csv(file.path(od, "shares.csv"), show_col_types = FALSE)
 t24 <- x |> filter(ai, space == "Tech", period == "2024")
-e <- sh |> filter(space == "Tech", period == "2024", measure == "politicised")
-check("share: politicised share of texts about AI in Tech, 2024, as computed from the weights",
-      nrow(e) == 1 && abs(e$est - wmean(t24, "politicised")) < 1e-9 && e$lo < e$est && e$hi > e$est)
+e <- sh |> filter(space == "Tech", period == "2024", measure == "politicized")
+check("share: politicized share of texts about AI in Tech, 2024, as computed from the weights",
+      nrow(e) == 1 && abs(e$est - wmean(t24, "politicized")) < 1e-9 && e$lo < e$est && e$hi > e$est)
 p24 <- x |> filter(ai, space == "Political subreddits", period == "2024")
 e <- sh |> filter(space == "Political subreddits", period == "2024", measure == "national_politics")
 check("share: national politics in political subreddits, 2024", nrow(e) == 1 && abs(e$est - wmean(p24, "national")) < 1e-9)
 np <- x |> filter(ai, space %in% c("Tech", "State and local", "Environment", "Work and creative", "AskReddit"), period == "2025")
-e <- sh |> filter(space == "Non-political subreddits", period == "2025", measure == "politicised")
-check("share: pooled non-political subreddits (here Tech only), 2025", nrow(e) == 1 && abs(e$est - wmean(np, "politicised")) < 1e-9)
-pn <- sh |> filter(measure == "politicised", space %in% c("Non-political subreddits", "Tech")) |>
+e <- sh |> filter(space == "Non-political subreddits", period == "2025", measure == "politicized")
+check("share: pooled non-political subreddits (here Tech only), 2025", nrow(e) == 1 && abs(e$est - wmean(np, "politicized")) < 1e-9)
+pn <- sh |> filter(measure == "politicized", space %in% c("Non-political subreddits", "Tech")) |>
   select(space, period, n) |> tidyr::pivot_wider(names_from = space, values_from = n)
 check("share: AI communities in the tables, not in the pooled non-political space (here pooled = Tech exactly)",
       any(sh$space == "AI communities") && all(pn$`Non-political subreddits` == pn$Tech))
 
 ch <- read_csv(file.path(od, "changes.csv"), show_col_types = FALSE)
-c1 <- ch |> filter(space == "Tech", measure == "politicised", from == "2024")
-s1 <- sh |> filter(space == "Tech", measure == "politicised", period %in% c("2024", "2026 (Jan-Oct)")) |> arrange(period)
+c1 <- ch |> filter(space == "Tech", measure == "politicized", from == "2024")
+s1 <- sh |> filter(space == "Tech", measure == "politicized", period %in% c("2024", "2026 (Jan-Oct)")) |> arrange(period)
 check("change 2024 -> 2026: difference of the shares, se from both periods",
       nrow(c1) == 1 && abs(c1$change - (s1$est[2] - s1$est[1])) < 1e-9 && abs(c1$se - sqrt(sum(s1$se^2))) < 1e-9)
 
@@ -60,19 +60,23 @@ vo <- read_csv(file.path(od, "volume.csv"), show_col_types = FALSE)
 v1 <- vo |> filter(space == "Tech", period == "2024", measure == "texts about AI")
 check("volume: estimated texts about AI = sum of the weights of texts about AI", nrow(v1) == 1 &&
         abs(v1$est - round(sum(t24$w))) <= 1 && v1$lo < v1$est)
-v2 <- vo |> filter(space == "Tech", period == "2024", measure == "politicised")
-check("volume: politicised texts = weighted sum", nrow(v2) == 1 && abs(v2$est - round(sum(t24$w * t24$politicised))) <= 1)
+v2 <- vo |> filter(space == "Tech", period == "2024", measure == "politicized")
+check("volume: politicized texts = weighted sum", nrow(v2) == 1 && abs(v2$est - round(sum(t24$w * t24$politicized))) <= 1)
 
 lo <- read_csv(file.path(od, "location.csv"), show_col_types = FALSE)
-d <- x |> filter(ai, period == "2024", space %in% c("Political subreddits", "Tech"), politicised)
-l1 <- lo |> filter(period == "2024", measure == "politicised")
-check("location: share of politicised texts about AI that are in non-political subreddits, from the weights",
+d <- x |> filter(ai, period == "2024", space %in% c("Political subreddits", "Tech"), politicized)
+l1 <- lo |> filter(period == "2024", measure == "politicized")
+check("location: share of politicized texts about AI that are in non-political subreddits, from the weights",
       nrow(l1) == 1 && abs(l1$share_in_non_political - sum(d$w[d$space == "Tech"]) / sum(d$w)) < 1e-9)
 d0 <- x |> filter(ai, period == "2024", space %in% c("Political subreddits", "Tech"))
-l0 <- lo |> filter(period == "2024", measure == "all texts about AI (baseline)")
-check("location: baseline over all texts about AI", nrow(l0) == 1 &&
+l0 <- lo |> filter(period == "2024", measure == "all texts about AI")
+check("location: over all texts about AI", nrow(l0) == 1 &&
         abs(l0$share_in_non_political - sum(d0$w[d0$space == "Tech"]) / sum(d0$w)) < 1e-9)
-check("figures", all(file.exists(file.path(od, c("S1_politicised_share.png", "S2_location.png", "S3_topics_by_space.png")))))
+dn <- filter(d0, !politicized, !national)
+lb <- lo |> filter(period == "2024", measure == "non-political texts about AI (baseline)")
+check("location: the baseline, texts about AI neither politicized nor national politics", nrow(lb) == 1 &&
+        abs(lb$share_in_non_political - sum(dn$w[dn$space == "Tech"]) / sum(dn$w)) < 1e-9)
+check("figures", all(file.exists(file.path(od, c("S1_politicized_share.png", "S2_location.png", "S3_topics_by_space.png")))))
 check("console summary", any(grepl("Non-political subreddits", r)) && any(grepl("In non-political subreddits", r)))
 
 cat(if (fails) sprintf("\n%d FAILED\n", fails) else "\nAll spillover tests passed.\n")
