@@ -25,7 +25,8 @@
 # Writes <outputs_root>/spillover/:
 #   shares.csv      space, period, measure (politicized, national_politics, either, and each politicized topic):
 #                   share of texts about AI, se, lo, hi, n (unweighted texts about AI)
-#   changes.csv     space, measure: the change in the share from 2024 and from Dec 2022-2023 to 2026, with its interval
+#   changes.csv     space, measure: the change in the share to 2026 from Dec 2022-2023, from 2024 (an election year:
+#                   political subreddits' national politics inflated) and from 2025, with its interval
 #   volume.csv      space, period: estimated texts about AI, politicized ones and national-politics ones (totals, with
 #                   intervals)
 #   location.csv    period, measure: of all politicized (or national-politics) texts about AI in political and
@@ -98,7 +99,8 @@ chg <- function(from) {
               change = est_to - est_from, se = sqrt(se_from^2 + se_to^2), lo = change - 1.96 * se, hi = change + 1.96 * se,
               n_from, n_to)
 }
-changes <- bind_rows(chg("Dec 2022-2023"), chg("2024")) |> arrange(space, measure, from)
+changes <- bind_rows(chg("Dec 2022-2023"), chg("2024"), chg("2025")) |>
+  arrange(space, measure, factor(from, PERIOD_ORDER))
 write_csv(changes, file.path(out, "changes.csv"), na = "")
 
 # --------------------------------------------------------------------------- volume (weighted totals)
@@ -227,11 +229,14 @@ jsonlite::write_json(list(started = format(started), finished = format(Sys.time(
                           min_n = MIN_N, texts_about_ai = sum(x$ai)), file.path(out, "run_info.json"), auto_unbox = TRUE, pretty = TRUE)
 
 # --------------------------------------------------------------------------- console summary
-s <- changes |> filter(from == "2024", measure %in% c("politicized", "national_politics"), space %in% c(POL, NONPOL))
+FROM_LAB <- c(`Dec 2022-2023` = "2023", `2024` = "2024", `2025` = "2025")
+s <- changes |> filter(measure %in% c("politicized", "national_politics"), space %in% c(POL, NONPOL)) |>
+  arrange(space, measure, factor(from, PERIOD_ORDER))
 for (i in seq_len(nrow(s)))
-  cat(sprintf("%-26s %-18s 2024 %4.1f%% -> 2026 %4.1f%%  (change %+5.1f points, 95%% CI %+.1f to %+.1f)\n", s$space[i],
-              s$measure[i], 100 * s$share_from[i], 100 * s$share_to[i], 100 * s$change[i], 100 * s$lo[i], 100 * s$hi[i]))
-l <- loc |> filter(period %in% c("2024", "2026 (Jan-Oct)"))
+  cat(sprintf("%-26s %-18s %s %4.1f%% -> 2026 %4.1f%%  (change %+5.1f points, 95%% CI %+.1f to %+.1f)\n", s$space[i],
+              s$measure[i], FROM_LAB[[s$from[i]]], 100 * s$share_from[i], 100 * s$share_to[i], 100 * s$change[i],
+              100 * s$lo[i], 100 * s$hi[i]))
+l <- loc |> filter(period %in% c("Dec 2022-2023", "2024", "2025", "2026 (Jan-Oct)"))
 for (i in seq_len(nrow(l)))
   cat(sprintf("In non-political subreddits: %-40s %-15s %4.1f%%  (95%% CI %.1f to %.1f; n %s)\n", l$measure[i], l$period[i],
               100 * l$share_in_non_political[i], 100 * l$lo[i], 100 * l$hi[i], format(l$n[i], big.mark = ",")))
