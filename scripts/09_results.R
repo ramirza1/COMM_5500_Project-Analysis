@@ -37,6 +37,8 @@ dir.create(file.path(out, "tables"), recursive = TRUE, showWarnings = FALSE)
 dir.create(file.path(out, "figures"), recursive = TRUE, showWarnings = FALSE)
 t0 <- Sys.time()
 fr <- load_full_run(run_dir, repo, opt("subreddits", file.path(repo, "config", "subreddits.csv")))
+cb_version <- sub("^codebook_(.*)\\.csv$", "\\1", basename(fr$info$codebook %||% "codebook_v2.csv"))
+SRC_NOTE <- sprintf(" Coded by %s (LLM classification, codebook %s).", fr$info$model %||% "an LLM", cb_version)
 cb <- fr$codebook
 cat(sprintf("%s texts; weighting and estimating\n", format(nrow(fr$texts), big.mark = ",")))
 
@@ -71,6 +73,7 @@ TOPIC_COL <- c(labor_automation = "#DDAA33", job_hunt = "#A8801A", economy_capit
 NEG <- "#B2182B"; POS <- "#2166AC"; MID <- "#9A9A9A"; ARO <- "#333333"; HEAT_LO <- "#F3F6FA"; HEAT_HI <- "#1F4E79"
 BANDS <- c("very negative", "negative", "neutral", "positive", "very positive")
 BAND_COL <- setNames(c("#B2182B", "#EF8A62", "#D9D9D9", "#67A9CF", "#2166AC"), BANDS)
+BAND_KEY <- setNames(paste0(BANDS, "\n(", c("-1 to -0.6", "-0.6 to -0.2", "-0.2 to 0.2", "0.2 to 0.6", "0.6 to 1"), ")"), BANDS)
 th <- theme_minimal(base_size = 9) +
   theme(panel.grid = element_blank(), plot.title.position = "plot", plot.caption.position = "plot",
         plot.title = element_text(size = 10.5, face = "bold"), plot.subtitle = element_text(size = 8, colour = "grey30"),
@@ -175,9 +178,9 @@ order_periods <- function(d) d |> mutate(period = factor(period, PERIOD_ORDER))
 y26 <- cat_t$period == "2026 (Jan-Oct)"
 wrap_cap <- function(s, width = 150) paste(strwrap(s, width), collapse = "\n")
 cap_cat <- function(extra = "", ci = TRUE, width = 150)
-  wrap_cap(paste0(if (ci) CI_NOTE else PT_NOTE, " Sample: ", format(n_cat, big.mark = ","), " texts about AI.", extra), width)
+  wrap_cap(paste0(if (ci) CI_NOTE else PT_NOTE, " Sample: ", format(n_cat, big.mark = ","), " texts about AI.", extra, SRC_NOTE), width)
 cap_foc <- function(extra = "", ci = TRUE, width = 150)
-  wrap_cap(paste0(if (ci) CI_NOTE else PT_NOTE, " Sample (focal subreddits): ", format(n_foc, big.mark = ","), " texts about AI.", extra), width)
+  wrap_cap(paste0(if (ci) CI_NOTE else PT_NOTE, " Sample (focal subreddits): ", format(n_foc, big.mark = ","), " texts about AI.", extra, SRC_NOTE), width)
 grey_note <- sprintf(" Grey: fewer than %d texts.", MIN_N)
 
 # --------------------------------------------------------------------------- 1. topics
@@ -193,7 +196,7 @@ topics_dots <- function(d, title, file, h, what) {
     geom_point(size = 1.6, position = position_dodge(width = 0.6)) +
     scale_colour_manual(values = SCOPE_COL, name = NULL) +
     scale_x_continuous(labels = pct, limits = c(0, ceil_to(d$hi, 0.05)), expand = c(0, 0)) +
-    labs(title = title, subtitle = "Share of texts about AI with each topic (a text can have several)",
+    labs(title = title, subtitle = "Share of texts about AI with each topic (topics from LLM classification; a text can have several)",
          x = "Share of texts about AI", y = NULL, caption = cap_cat(width = 120)) + th
   save_fig(p, file, 7.2, h, what)
 }
@@ -205,11 +208,12 @@ t_per <- scoped(tcols, "period") |> lab_topics() |> order_periods()
 save_tbl(t_per |> select(scope, period, topic, topic_label, topic_group, est, se, lo, hi, n) |> arrange(scope, topic, period),
          "topics_by_period", "Topic prevalence by period, all communities and outside AI communities")
 p <- heat(filter(t_per, scope == "All communities") |> mutate(topic_label = factor(topic_label, ord)), "period", "topic_label",
-          "Topics of texts about AI by period, all communities", "Share of texts about AI with each topic (%)",
+          "Topics of texts about AI by period, all communities", "Share of texts about AI with each topic (%; topics from LLM classification)",
           cap_cat(grey_note, ci = FALSE, width = 110), label_fun = dp(2), label_size = 2.3)
 save_fig(p, "02_topics_by_period_heatmap", 6.2, 7, "Topic x period heatmap, all communities")
 top8 <- head(rev(ord), 8)
 end_lines(filter(t_per, scope == "All communities", topic_label %in% top8), "The eight most common topics over time, all communities",
+          subtitle = "Share of texts about AI with each topic (topics from LLM classification)",
           "03_topics_by_period_lines", 7.2, 4.4, "Top 8 topics over time, all communities",
           cap_cat(" Colours follow topic groups (yellow: work and the economy; pink: using AI; orange: AI content; wine: the AI industry; blue: politics, law and society).",
                   ci = FALSE, width = 140))
@@ -217,18 +221,18 @@ end_lines(filter(t_per, scope == "All communities", topic_label %in% top8), "The
 t_br <- west(cat_t, tcols, "broad", domain = ai_c) |> lab_topics() |> mutate(broad = factor(broad, BROAD_ORDER))
 save_tbl(t_br |> select(broad, topic, topic_label, topic_group, est, se, lo, hi, n), "topics_by_broad_category", "Topic prevalence by broad category")
 p <- heat(t_br |> mutate(topic_label = factor(topic_label, ord)), "broad", "topic_label", "Topics of texts about AI by broad category",
-          "Share of texts about AI with each topic (%)", cap_cat(grey_note, ci = FALSE, width = 120), label_fun = dp(2), label_size = 2.1)
+          "Share of texts about AI with each topic (%; topics from LLM classification)", cap_cat(grey_note, ci = FALSE, width = 120), label_fun = dp(2), label_size = 2.1)
 save_fig(p, "04_topics_by_broad_category", 7, 7, "Topic x broad category heatmap")
 t_ca <- west(cat_t, tcols, "category", domain = ai_c) |> lab_topics() |> mutate(category = factor(category, CATEGORY_ORDER))
 save_tbl(t_ca |> select(category, topic, topic_label, topic_group, est, se, lo, hi, n), "topics_by_category", "Topic prevalence by detailed category")
 p <- heat(t_ca |> mutate(topic_label = factor(topic_label, ord)), "category", "topic_label", "Topics of texts about AI by category",
-          "Share of texts about AI with each topic (%)", cap_cat(grey_note, ci = FALSE, width = 130), label_fun = dp(1), label_size = 2.2)
+          "Share of texts about AI with each topic (%; topics from LLM classification)", cap_cat(grey_note, ci = FALSE, width = 130), label_fun = dp(1), label_size = 2.2)
 save_fig(p, "05_topics_by_category", 7.2, 7, "Topic x detailed category heatmap")
 t_fo <- west(foc, tcols, "focal_sub", domain = ai_f) |> filter(!is.na(focal_sub)) |> rename(subreddit = focal_sub) |> lab_topics()
 sub_ord <- foc |> filter(!is.na(focal_sub)) |> distinct(subreddit, category) |> mutate(category = factor(category, CATEGORY_ORDER)) |> arrange(category, subreddit) |> pull(subreddit)
 save_tbl(t_fo |> select(subreddit, topic, topic_label, topic_group, est, se, lo, hi, n), "topics_by_focal_subreddit", "Topic prevalence by focal subreddit")
 p <- heat(t_fo |> mutate(topic_label = factor(topic_label, ord), subreddit = factor(paste0("r/", subreddit), paste0("r/", sub_ord))),
-          "subreddit", "topic_label", "Topics of texts about AI by focal subreddit", "Share of texts about AI with each topic (%)",
+          "subreddit", "topic_label", "Topics of texts about AI by focal subreddit", "Share of texts about AI with each topic (%; topics from LLM classification)",
           cap_foc(grey_note, ci = FALSE, width = 130), label_fun = dp(1), label_size = 1.9)
 save_fig(p, "06_topics_by_focal_subreddit", 7.2, 7.2, "Topic x focal subreddit heatmap (subreddits ordered by category)")
 t_cs <- west(foc, tcols, c("focal_sub", "period"), domain = foc$ai & foc$subreddit %in% CASE_STUDIES) |>
@@ -236,7 +240,7 @@ t_cs <- west(foc, tcols, c("focal_sub", "period"), domain = foc$ai & foc$subredd
 save_tbl(t_cs |> select(subreddit, period, topic, topic_label, est, se, lo, hi, n) |> arrange(subreddit, topic, period),
          "topics_case_studies_by_period", "Topic prevalence by period in r/antiai, r/accelerate and r/technology")
 p <- heat(t_cs |> mutate(topic_label = factor(topic_label, ord), subreddit = factor(paste0("r/", subreddit), paste0("r/", CASE_STUDIES))),
-          "period", "topic_label", "Topics over time in the three case-study communities", "Share of texts about AI with each topic (%)",
+          "period", "topic_label", "Topics over time in the three case-study communities", "Share of texts about AI with each topic (%; topics from LLM classification)",
           cap_foc(paste0(grey_note, " Each community from its first period (r/antiai from March 2025, r/accelerate from January 2025)."),
                   ci = FALSE, width = 130), label_fun = dp(1), label_size = 2.1) +
   facet_grid(~ subreddit, scales = "free_x", space = "free_x")
@@ -245,6 +249,7 @@ for (i in seq_along(CASE_STUDIES)) {                              # top 5 topics
   s <- CASE_STUDIES[i]
   top5 <- t_fo |> filter(subreddit == s) |> slice_max(est, n = 5, with_ties = FALSE) |> pull(topic)
   end_lines(t_cs |> filter(subreddit == s, topic %in% top5, n >= MIN_N), sprintf("The five most common topics in r/%s over time", s),
+            subtitle = "Share of texts about AI with each topic (topics from LLM classification)",
             sprintf("07%s_topics_%s_lines", letters[i + 1], s), 6, 3.8, sprintf("Top 5 topics over time in r/%s", s),
             cap_foc(sprintf(" Five most common topics in r/%s over the whole series; periods with %d+ texts.", s, MIN_N), ci = FALSE, width = 120))
 }
@@ -266,7 +271,7 @@ p <- ggplot(comp, aes(share, rev_f(broad), fill = topic_group)) + geom_col(width
   scale_x_continuous(labels = pct, expand = c(0, 0)) +
   scale_fill_manual(values = GROUP_COL, name = NULL) +
   guides(fill = guide_legend(nrow = 2)) +
-  labs(title = "What AI talk is about, by community type", subtitle = "Topic groups, normalised to 100% (multi-topic texts split equally)",
+  labs(title = "What AI talk is about, by community type", subtitle = "Topic groups (topics from LLM classification), normalised to 100% (multi-topic texts split equally)",
        x = NULL, y = NULL, caption = cap_cat(ci = FALSE)) + th
 save_fig(p, "08_topic_groups_by_broad_category", 7.2, 3.8, "Normalised composition by topic group and broad category (stacked)")
 
@@ -278,9 +283,9 @@ p <- ggplot(head(newt, 10) |> mutate(proposed_new_topic = factor(proposed_new_to
   geom_col(fill = "#BDBDBD", width = 0.7) +
   geom_text(aes(label = scales::comma(texts)), hjust = -0.15, size = 2.5, colour = "grey20") +
   scale_x_continuous(expand = expansion(mult = c(0, 0.12)), labels = scales::comma) +
-  labs(title = "Ten most frequent proposed new topics", subtitle = sprintf("Of %s texts about AI with no codebook topic (whole run, unweighted)",
+  labs(title = "Ten most frequent proposed new topics", subtitle = sprintf("Topics the LLM proposed for the %s texts about AI that fit no codebook topic (whole run, unweighted)",
                                                                            format(sum(!is.na(x$proposed_new_topic) & x$ai), big.mark = ",")),
-       x = "Texts", y = NULL) + th
+       x = "Texts", y = NULL, caption = wrap_cap(paste0("Counts of texts in the sample.", SRC_NOTE), 110)) + th
 save_fig(p, "09_proposed_new_topics", 6, 3.4, "Top 10 proposed new topics")
 
 # --------------------------------------------------------------------------- 2. valence and arousal
@@ -361,13 +366,12 @@ scatter_va <- function(d, xcol, title, file, what, caption, label_prefix = "", l
     geom_errorbar(aes(ymin = arousal_lo, ymax = arousal_hi, colour = side), width = 0.025 * diff(lims$x), linewidth = 0.35) +
     geom_errorbar(aes(xmin = .data[[paste0(xcol, "_lo")]], xmax = .data[[paste0(xcol, "_hi")]], colour = side),
                   width = 0.025 * diff(lims$y), orientation = "y", linewidth = 0.35) +
-    geom_point(aes(size = n, colour = side), alpha = 0.85) +
+    geom_point(aes(colour = side), size = 1.8) +
     scale_colour_manual(values = SIGN_COL, name = "Valence") +
     (if (requireNamespace("ggrepel", quietly = TRUE))
        ggrepel::geom_text_repel(aes(label = paste0(label_prefix, unit)), size = 2.5, min.segment.length = 0.2, seed = 1,
                                 segment.colour = "grey60", segment.size = 0.2)
      else geom_text(aes(label = paste0(label_prefix, unit)), size = 2.5, hjust = -0.15, vjust = -0.6)) +
-    scale_size_area(max_size = 5, name = "Texts", labels = scales::label_number(scale_cut = scales::cut_short_scale())) +
     scale_x_continuous(expand = c(0, 0)) + scale_y_continuous(expand = c(0, 0)) + coord_cartesian(xlim = lims$x, ylim = lims$y, clip = "off") +
     labs(title = title, x = VA_LABEL[xcol], y = "Arousal (0-100)", caption = caption) + th + theme(legend.position = "right", plot.margin = margin(10, 14, 6, 6))
   save_fig(p, file, 6.6, 4.8, what)
@@ -446,10 +450,10 @@ band_plot <- function(d, ycol, title, file, what) {
     geom_text(data = mid_stack(d, ycol, "band", "est") |> filter(est >= 0.04),
               aes(x = .mid, label = pct(est), colour = band %in% c("very negative", "very positive")), size = 2.4, show.legend = FALSE) +
     scale_colour_manual(values = c(`TRUE` = "white", `FALSE` = "grey15"), guide = "none") +
-    scale_fill_manual(values = BAND_COL, name = NULL) +
+    scale_fill_manual(values = BAND_COL, name = NULL, labels = BAND_KEY) +
     scale_x_continuous(labels = pct, limits = c(0, 1.0001), expand = c(0, 0)) + coord_cartesian(clip = "off") +
     guides(fill = guide_legend(nrow = 1)) +
-    labs(title = title, subtitle = "Texts that evaluate AI technology, by valence band (-1 to -0.6, -0.6 to -0.2, -0.2 to 0.2, 0.2 to 0.6, 0.6 to 1)",
+    labs(title = title, subtitle = "Texts that evaluate AI technology, by valence band",
          x = NULL, y = NULL, caption = cap_cat(ci = FALSE)) + th + theme(plot.margin = margin(6, 22, 6, 6))
   save_fig(p, file, 7.2, if (ycol == "broad") 3.8 else 3.4, what)
 }
@@ -516,12 +520,12 @@ tav <- tav |> inner_join(ta_n, by = "topic") |> filter(topic %in% ta_ord) |>
   mutate(label = sprintf("%s (n = %s)", topic_label, format(n_topic, big.mark = ",", trim = TRUE)),
          label = factor(label, unique(label[order(match(topic, ta_ord))])), measure = ifelse(measure == "arousal", "a", "v"))
 va_dots(tav, "label", "Valence toward AI technology and arousal by topic",
-        sprintf("Topics with %d+ texts; n = texts about AI with the topic", MIN_N), "23_topics_valence_arousal", 6.4,
+        sprintf("Topics (from LLM classification) with %d+ texts; n = texts about AI with the topic", MIN_N), "23_topics_valence_arousal", 6.4,
         "Valence toward AI technology and arousal by topic", cap_cat(width = 130),
         VA_LABEL[["valence_ai_technology"]], "Arousal (0-100)")
 te <- ta |> filter(grepl("^e_", measure)) |> lab_e()
 p <- heat(te |> mutate(topic_label = factor(topic_label, ord)), "emotion_label", "topic_label", "Emotions by topic",
-          "Share of texts about AI with the topic (%; rows add to 100 with none)", cap_cat(grey_note, ci = FALSE, width = 130),
+          "Share of texts about AI with the topic (%; rows add to 100 with none; topics and emotions from LLM classification)", cap_cat(grey_note, ci = FALSE, width = 130),
           legend = "Share of the topic's texts", label_fun = dp(1), label_size = 2.1)
 save_fig(p, "24_topics_emotions", 7.2, 7, "Topic x emotion heatmap")
 
