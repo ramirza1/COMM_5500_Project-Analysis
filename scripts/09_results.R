@@ -363,18 +363,19 @@ scatter_va <- function(d, xcol, title, file, what, caption, label_prefix = "", l
   d$side <- sign_col(d[[paste0(xcol, "_lo")]], d[[paste0(xcol, "_hi")]])
   p <- ggplot(d, aes(.data[[xcol]], arousal)) +
     geom_vline(xintercept = 0, colour = "grey55", linewidth = 0.3) +
-    geom_errorbar(aes(ymin = arousal_lo, ymax = arousal_hi, colour = side), width = 0.025 * diff(lims$x), linewidth = 0.35) +
+    geom_errorbar(aes(ymin = arousal_lo, ymax = arousal_hi, colour = side), width = 0.012 * diff(lims$x), linewidth = 0.35) +
     geom_errorbar(aes(xmin = .data[[paste0(xcol, "_lo")]], xmax = .data[[paste0(xcol, "_hi")]], colour = side),
-                  width = 0.025 * diff(lims$y), orientation = "y", linewidth = 0.35) +
+                  width = 0.012 * diff(lims$y), orientation = "y", linewidth = 0.35) +
     geom_point(aes(colour = side), size = 1.8) +
     scale_colour_manual(values = SIGN_COL, name = "Valence") +
     (if (requireNamespace("ggrepel", quietly = TRUE))
-       ggrepel::geom_text_repel(aes(label = paste0(label_prefix, unit)), size = 2.5, min.segment.length = 0.2, seed = 1,
+       ggrepel::geom_text_repel(aes(label = paste0(label_prefix, unit)), size = 2.5, min.segment.length = 0, seed = 1,
+                                max.overlaps = Inf, box.padding = 0.4, point.padding = 0.3, force = 2,
                                 segment.colour = "grey60", segment.size = 0.2)
      else geom_text(aes(label = paste0(label_prefix, unit)), size = 2.5, hjust = -0.15, vjust = -0.6)) +
     scale_x_continuous(expand = c(0, 0)) + scale_y_continuous(expand = c(0, 0)) + coord_cartesian(xlim = lims$x, ylim = lims$y, clip = "off") +
     labs(title = title, x = VA_LABEL[xcol], y = "Arousal (0-100)", caption = caption) + th + theme(legend.position = "right", plot.margin = margin(10, 14, 6, 6))
-  save_fig(p, file, 6.6, 4.8, what)
+  save_fig(p, file, 7.2, 5.2, what)
 }
 wide_va <- function(d, unit_col, ys = c("arousal", "text_valence", "valence_ai_technology"), dom) {
   west(d, ys, unit_col, domain = dom) |> rename(unit = all_of(unit_col)) |>
@@ -382,13 +383,16 @@ wide_va <- function(d, unit_col, ys = c("arousal", "text_valence", "valence_ai_t
     pivot_wider(names_from = measure, values_from = c(est, lo, hi, n), names_glue = "{measure}_{.value}") |>
     rename_with(~ sub("_est$", "", .x)) |> mutate(n = arousal_n)
 }
-levels_va <- list(list("broad", cat_t, ai_c, "broad categories", "12", cap_cat(width = 110), ""),
-                  list("category", cat_t, ai_c, "categories", "13", cap_cat(width = 110), ""),
-                  list("focal_sub", foc, ai_f, "focal subreddits", "14", cap_foc(width = 110), "r/"))
+ZOOM <- " Axes zoomed to the data and shared by the six scatterplots (arousal does not start at 0)."
+levels_va <- list(list("broad", cat_t, ai_c, "broad categories", "12", cap_cat(ZOOM, width = 120), ""),
+                  list("category", cat_t, ai_c, "categories", "13", cap_cat(ZOOM, width = 120), ""),
+                  list("focal_sub", foc, ai_f, "focal subreddits", "14", cap_foc(ZOOM, width = 120), "r/"))
 wides <- lapply(levels_va, function(lv) wide_va(lv[[2]], lv[[1]], dom = lv[[3]]) |> filter(!is.na(unit), n >= MIN_N))
 allw <- bind_rows(wides)                                          # one set of axes for all six scatterplots
-sc_lims <- list(x = c(-1, max(0, ceil_to(c(allw$text_valence_hi, allw$valence_ai_technology_hi), 0.5))),
-                y = c(0, max(50, ceil_to(allw$arousal_hi, 10))))
+# Axes zoomed to the data (with room for labels), shared by all six so they compare; valence always shows 0
+v_all <- c(allw$text_valence_lo, allw$text_valence_hi, allw$valence_ai_technology_lo, allw$valence_ai_technology_hi)
+sc_lims <- list(x = c(min(0, floor((min(v_all, na.rm = TRUE) - 0.05) * 10) / 10), max(0, ceiling((max(v_all, na.rm = TRUE) + 0.05) * 10) / 10)),
+                y = c(5 * floor((min(allw$arousal_lo, na.rm = TRUE) - 2) / 5), 5 * ceiling((max(allw$arousal_hi, na.rm = TRUE) + 2) / 5)))
 for (k in seq_along(levels_va)) {
   lv <- levels_va[[k]]; w <- wides[[k]]
   save_tbl(w |> rename(!!(if (lv[[1]] == "focal_sub") "subreddit" else lv[[1]]) := unit),
