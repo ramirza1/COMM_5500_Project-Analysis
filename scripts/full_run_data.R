@@ -1,15 +1,21 @@
 # Shared by 08_audit_full_run.R and 09_results.R: the full run's outputs as analysis tables, the sampling weights, and
 # weighted estimates with design-based intervals. Needs dplyr, tidyr, readr, arrow, yaml, jsonlite.
 #
-# The sample (07_full_classification.R, config/allocation.csv) has two tiers of strata ("cells"):
+# The sample (07_full_classification.R, config/allocation.csv) has two tiers of cells:
 #   focal     17 subreddits x kind (posts, comments) x period or quarter
-#   category  10 categories x period, posts and comments together, each category's subreddits all included (its
-#             focal subreddits too)
-# Within a cell every text had the same chance of selection, so a text's weight is N / n: the cell's AI texts in the
-# population (allocation N) over its texts with a valid answer. The tiers overlap, so they are never pooled:
-#   estimates for all communities, categories and broad categories use the category tier;
-#   estimates for focal subreddits (and the three case studies) use the focal tier.
-# Intervals: Taylor linearisation of a weighted mean (a ratio) with strata = cells, units outside the domain set to
+#   category  10 categories x period, posts and comments together, drawn from every subreddit of the category
+# The tiers overlap (a category's N includes its focal subreddits), and a text drawn in a focal cell could not be
+# drawn again in its category cell (sampling.R drops repeats), so a category cell under-represents its focal
+# subreddits. The analysis therefore uses one combined design, in which every population text belongs to one stratum:
+#   focal strata      the focal cells: a focal subreddit's posts or comments, weight N / valid answers
+#   remainder strata  per category and period, the texts outside its focal subreddit-kinds: N_rem = the category's N
+#                     minus its focal subreddit-kinds' N in that period (a quarter cell's N split over periods by its
+#                     texts' months), represented by the category-tier texts from non-focal subreddit-kinds, weight
+#                     N_rem / their valid answers
+# Category-tier texts from focal subreddit-kinds are left out (in_frame FALSE): their population is the focal strata's.
+# Caveat: category cells drew keyword matches only, while the AI communities' N counts every text, so the AI
+# communities outside the five focal ones are represented by their keyword-matched texts.
+# Intervals: Taylor linearisation of a weighted mean (a ratio) with these strata, units outside the domain set to
 # zero, no finite-population correction (conservative). Shares are means of 0/1 indicators.
 
 BROAD <- c(`AI communities` = "AI communities", Tech = "Tech", `Politics: general` = "Politics",
@@ -34,8 +40,11 @@ full_run_dir <- function(repo, outputs_root, run = NULL) {
 `%||%` <- function(a, b) if (is.null(a) || length(a) == 0) b else a
 
 # Everything the analysis needs, with weights. Returns a list:
-#   texts    one row per text: sample columns, the codes, broad, alloc_kind, stratum, N, n_valid, w (NA when the answer
-#            is not valid), text_valence (mean over its targets), valence_ai_technology, valence_ai_companies, quarter
+#   texts    one row per text: sample columns, the codes, broad, alloc_kind, focal_member, in_frame, stratum (the
+#            combined design's), N, n_valid, w (NA when the answer is not valid or the text is out of the frame),
+#            text_valence (mean over its targets), valence_ai_technology, valence_ai_companies, quarter
+#   design   per category and period: the category's N, its focal subreddit-kinds' N, the remainder's N, texts
+#            representing the remainder, and the weights' total (= the category's N where the remainder has texts)
 #   targets  one row per text and target (valid answers only), with the text's tier, weight and grouping columns
 #   topics   one row per text and topic (idem)
 #   cells    cells.csv with n_in_run and n_valid
@@ -63,8 +72,52 @@ load_full_run <- function(run_dir, repo) {
     dplyr::summarise(n_in_run = dplyr::n(), n_valid = sum(valid %in% TRUE), .groups = "drop")
   cells <- dplyr::left_join(cells, per_cell, by = "stratum") |>
     dplyr::mutate(dplyr::across(c(n_in_run, n_valid), ~ dplyr::coalesce(.x, 0L)))
-  cls <- cls |> dplyr::left_join(dplyr::select(cells, stratum, N, n_valid), by = "stratum") |>
-    dplyr::mutate(w = ifelse(valid %in% TRUE & n_valid > 0, N / n_valid, NA_real_))
+
+  # The combined design (see the top of this file)
+  fk <- cells |> dplyr::filter(tier == "focal") |> dplyr::distinct(sub = tolower(group), kind)
+  cls$focal_member <- cls$tier == "focal" | paste(tolower(cls$subreddit), paste0(cls$kind, "s")) %in% paste(fk$sub, fk$kind)
+  cls$in_frame <- cls$tier == "focal" | !cls$focal_member
+  # focal N by category and period: a period cell's N to its period; a quarter cell's split by its texts' months
+  sub_cat <- dplyr::distinct(cls, sub = tolower(subreddit), category)
+  fcells <- cells |> dplyr::filter(tier == "focal") |> dplyr::mutate(sub = tolower(group)) |>
+    dplyr::left_join(sub_cat, by = "sub")
+  shares <- cls |> dplyr::filter(tier == "focal") |> dplyr::count(stratum, period) |>
+    dplyr::group_by(stratum) |> dplyr::mutate(p = n / sum(n)) |> dplyr::ungroup() |> dplyr::select(-n)
+  fN <- fcells |> dplyr::select(stratum, category, cell_unit, cell, N) |> dplyr::left_join(shares, by = "stratum") |>
+    dplyr::mutate(period = dplyr::coalesce(period, ifelse(cell_unit == "quarter",
+                                                          period_of(paste0(substr(cell, 1, 4), "-", sprintf("%02d", (as.integer(substr(cell, 6, 6)) - 1) * 3 + 2))),
+                                                          cell)),
+                  p = dplyr::coalesce(p, 1)) |>
+    dplyr::group_by(category, period) |> dplyr::summarise(N_focal = sum(N * p), .groups = "drop")
+  design <- cells |> dplyr::filter(tier == "category") |> dplyr::select(category = group, period = cell, N_category = N) |>
+    dplyr::full_join(fN, by = c("category", "period")) |>
+    dplyr::mutate(N_focal = dplyr::coalesce(N_focal, 0), N_category = dplyr::coalesce(N_category, N_focal),
+                  N_remainder = pmax(0, N_category - N_focal))
+  if (any(design$N_category < design$N_focal - 0.5))
+    warning("Focal N above the category's N in: ", paste(with(design[design$N_category < design$N_focal - 0.5, ],
+                                                            paste(category, period)), collapse = "; "), call. = FALSE)
+  rem <- cls |> dplyr::filter(tier == "category", in_frame) |>
+    dplyr::group_by(category = group, period = cell) |> dplyr::summarise(rem_texts = dplyr::n(), rem_valid = sum(valid %in% TRUE),
+                                                                         .groups = "drop")
+  design <- design |> dplyr::left_join(rem, by = c("category", "period")) |>
+    dplyr::mutate(dplyr::across(c(rem_texts, rem_valid), ~ dplyr::coalesce(.x, 0L)),
+                  remainder_unrepresented = N_remainder > 0 & rem_valid == 0)
+  fstrata <- cells |> dplyr::filter(tier == "focal") |> dplyr::select(stratum, N, n_valid)
+  cls <- cls |> dplyr::left_join(fstrata, by = "stratum") |>
+    dplyr::left_join(dplyr::select(design, category, period, N_remainder, rem_valid),
+                     by = c("group" = "category", "cell" = "period")) |>
+    dplyr::mutate(stratum = ifelse(tier == "category", paste("remainder", group, cell, sep = " | "), stratum),
+                  N = ifelse(tier == "category", N_remainder, N), n_valid = ifelse(tier == "category", rem_valid, n_valid),
+                  w = ifelse(valid %in% TRUE & in_frame & n_valid > 0, N / n_valid, NA_real_)) |>
+    dplyr::select(-N_remainder, -rem_valid)
+  design <- design |> dplyr::left_join(
+    cls |> dplyr::filter(!is.na(w)) |> dplyr::group_by(category, period) |> dplyr::summarise(weights_total = sum(w), .groups = "drop"),
+    by = c("category", "period"))
+
+  tg_raw <- tg
+  # A target listed more than once in a text (other than distinct "other" names): one row, the mean valence
+  tg <- tg |> dplyr::group_by(id, target, other_name) |>
+    dplyr::summarise(valence = mean(valence), times_listed = dplyr::n(), .groups = "drop")
   tg <- dplyr::semi_join(tg, dplyr::filter(cls, valid %in% TRUE, relevant %in% TRUE), by = "id")
   tv <- tg |> dplyr::group_by(id) |>
     dplyr::summarise(text_valence = if (all(is.na(valence))) NA_real_ else mean(valence, na.rm = TRUE),
@@ -74,15 +127,15 @@ load_full_run <- function(run_dir, repo) {
     dplyr::mutate(dplyr::across(c(valence_ai_technology, valence_ai_companies), ~ ifelse(is.nan(.x), NA_real_, .x)))
   cls <- cls |> dplyr::left_join(tv, by = "id") |>
     dplyr::mutate(n_targets = ifelse(relevant %in% TRUE & valid %in% TRUE, dplyr::coalesce(n_targets, 0L), NA_integer_))
-  keep <- c("id", "tier", "stratum", "w", "subreddit", "category", "broad", "kind", "period", "quarter")
+  keep <- c("id", "tier", "in_frame", "stratum", "w", "subreddit", "category", "broad", "kind", "period", "quarter")
   tp <- dplyr::semi_join(tp, dplyr::filter(cls, valid %in% TRUE, relevant %in% TRUE), by = "id") |>
     dplyr::left_join(cls[keep], by = "id")
   tg <- tg |> dplyr::left_join(cls[c(keep, "arousal")], by = "id")
-  list(texts = cls, targets = tg, topics = tp, cells = cells, codebook = codebook, info = info)
+  list(texts = cls, targets = tg, targets_raw = tg_raw, topics = tp, cells = cells, design = design, codebook = codebook, info = info)
 }
 
 # Weighted mean of y over a domain, with a design-based standard error and 95% interval.
-#   y: numeric (NA outside the domain or missing); w: weights; stratum: cells. All three over the whole tier frame.
+#   y: numeric (NA outside the domain or missing); w: weights (NA out of the frame); stratum. Over the whole frame.
 west1 <- function(y, w, stratum) {
   dom <- !is.na(y) & !is.na(w)
   n <- sum(dom)
