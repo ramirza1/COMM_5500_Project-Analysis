@@ -3,11 +3,14 @@
 # and returns the truth the tests check against.
 #
 # Design (known answers):
-#   category tier: AI communities (N = 9,000 per period, 60 drawn) and Tech (N = 1,000 per period, 60 drawn), 5 periods.
-#     Every AI-communities text about AI has topic coding_with_ai; no Tech text has it. So the weighted share of
-#     texts about AI with coding_with_ai (all communities) is 9,000 r_ai / (9,000 r_ai + 1,000 r_tech) for each
-#     period, where r is the cell's share about AI; unweighted it would be about half.
-#   focal tier: antiai, accelerate, technology, jobs; comments and posts; 5 periods; 30 drawn per cell.
+#   category tier: AI communities (N = 9,000 per period, 60 drawn: r/antiai and r/ChatGPT) and Tech (N = 6,000 per
+#     period, 60 drawn: r/technology and r/gadgets), 5 periods.
+#   focal tier: antiai, accelerate (AI communities), technology (Tech), jobs (Work and creative, no category cell);
+#     comments (N 3,000) and posts (N 300); 5 periods; 30 drawn per cell.
+#   Combined design: AI communities' remainder is 9,000 - 2 x 3,300 = 2,400 (r/ChatGPT texts), Tech's 6,000 - 3,300 =
+#   2,700 (r/gadgets texts); category-tier r/antiai and r/technology texts are out of the frame.
+#   Every AI-communities text about AI has topic coding_with_ai; no other text has it. truth_coding: its weighted
+#   share among texts about AI per period, worked out here independently of scripts/full_run_data.R.
 #   antiai's valence toward AI technology is -0.8, accelerate's +0.8, the rest 0; arousal 80 in antiai, 30 elsewhere.
 #   One text has no valid answer; texts in Tech are 90% about AI, AI communities 70%.
 
@@ -23,7 +26,7 @@ make_fake_full_run <- function(dir, repo, seed = 3) {
   cells <- bind_rows(
     expand.grid(group = c("AI communities", "Tech"), cell = periods, stringsAsFactors = FALSE) |>
       mutate(tier = "category", subreddit = "(all in the category)", kind = "posts and comments", cell_unit = "period",
-             N = ifelse(group == "AI communities", 9000, 1000), allocation = 60L),
+             N = ifelse(group == "AI communities", 9000, 6000), allocation = 60L),
     expand.grid(group = c("antiai", "accelerate", "technology", "jobs"), kind = c("comments", "posts"), cell = periods,
                 stringsAsFactors = FALSE) |>
       mutate(tier = "focal", subreddit = group, cell_unit = "period", N = ifelse(kind == "comments", 3000, 300), allocation = 30L)) |>
@@ -83,10 +86,14 @@ make_fake_full_run <- function(dir, repo, seed = 3) {
   write_json(list(model = "claude-haiku-5-5", codebook = "config/codebook_v2.csv", texts = nrow(cls), input_tokens = 6000 * nrow(cls),
                   cached_tokens = 5000 * nrow(cls), output_tokens = 150 * nrow(cls), cost_at_batch_prices = 1.23),
              file.path(dir, "run_info.json"), auto_unbox = TRUE)
-  # the truth: weighted share with coding_with_ai among texts about AI, category tier, per period
-  truth <- x |> filter(tier == "category", ai) |> group_by(period, group) |> summarise(n_ai = n(), .groups = "drop") |>
-    left_join(x |> filter(tier == "category", valid) |> count(period, group, name = "n_valid"), by = c("period", "group")) |>
-    mutate(N = ifelse(group == "AI communities", 9000, 1000), pop_ai = N * n_ai / n_valid) |>
-    group_by(period) |> summarise(share_coding = sum(pop_ai[group == "AI communities"]) / sum(pop_ai), .groups = "drop")
-  list(n = nrow(cls), n_valid = sum(cls$valid), n_ai = sum(ai), truth_coding = truth)
+  # the truth under the combined design, worked out directly
+  x$ai <- ai
+  focal <- x |> filter(tier == "focal", valid) |> group_by(group, kind, cell) |> mutate(w = (if (first(kind) == "comment") 3000 else 300) / n()) |> ungroup()
+  remd <- x |> filter(tier == "category", valid, subreddit %in% c("ChatGPT", "gadgets")) |> group_by(group, cell) |>
+    mutate(w = (if (first(group) == "AI communities") 2400 else 2700) / n()) |> ungroup()
+  fr <- bind_rows(focal, remd)
+  truth <- fr |> filter(ai) |> group_by(period) |>
+    summarise(share_coding = sum(w[category == "AI communities"]) / sum(w), .groups = "drop")
+  list(n = nrow(cls), n_valid = sum(cls$valid), n_ai = sum(ai), truth_coding = truth,
+       weights_by_category = fr |> group_by(category, period) |> summarise(W = sum(w), .groups = "drop"))
 }

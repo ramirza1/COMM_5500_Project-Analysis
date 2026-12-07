@@ -16,6 +16,8 @@
 #   7. arousal for every text about AI; valence and arousal distributions (two figures)
 #   8. flags: information seeking, anti-AI insults
 #   9. missing data: not valid, not about AI, no target, emotion none, missing fields
+#  10. the combined design (scripts/full_run_data.R): per category and period, its N, its focal subreddit-kinds' N,
+#      the remainder and the texts that represent it; the weights add up to the category's N
 # Writes <outputs_root>/results/<run name>/audit/: audit.md (every check, with flags), one CSV per table, two figures.
 #
 # Packages: install.packages(c("arrow", "dplyr", "tidyr", "readr", "yaml", "jsonlite", "ggplot2"))
@@ -92,9 +94,10 @@ say("## 3. AI relevance"); say("")
 v <- x |> filter(valid %in% TRUE) |> mutate(scope = ifelse(category == WHOLE_CATEGORY, "whole AI communities", "keyword-matched communities"))
 rel_tab <- function(d, by) d |> group_by(across(all_of(by))) |>
   summarise(texts = n(), about_ai = sum(relevant), share_about_ai = mean(relevant),
-            weighted_share = if (all(tier == "category")) sum(w * relevant) / sum(w) else NA_real_, .groups = "drop")
+            weighted_share = if (any(!is.na(w))) sum((w * relevant)[!is.na(w)]) / sum(w[!is.na(w)]) else NA_real_, .groups = "drop")
 say("Texts in keyword-matched communities passed the keyword filter, so their share about AI is a precision check on it;")
-say("in whole AI communities every text was taken, so a lower share is expected. Weighted shares: category tier only.")
+say("in whole AI communities every text was taken, so a lower share is expected. Weighted shares: the combined design")
+say("(category-tier texts from focal subreddits are out of its frame). Category-tier texts are keyword matches, also in AI communities.")
 tbl(rel_tab(v, c("scope")), "relevance_by_scope")
 kw <- v |> filter(scope == "keyword-matched communities")
 say("- Keyword-matched communities: %s about AI %s", pct(sum(kw$relevant), nrow(kw)),
@@ -147,8 +150,8 @@ say("- Targets with no valence: %d %s; valence outside -1 to 1: %d %s", sum(is.n
 oth <- tg |> filter(target == "other")
 say("- 'other' targets without other_name: %d of %d %s", sum(is.na(oth$other_name) | oth$other_name == ""), nrow(oth),
     flag(sum(is.na(oth$other_name) | oth$other_name == "") <= 0.01 * max(1, nrow(oth)), "other targets without a name"))
-say("- A target listed twice in one text: %d %s", sum(duplicated(tg[c("id", "target")]) & tg$target != "other"),
-    flag(sum(duplicated(tg[c("id", "target")]) & tg$target != "other") == 0, "targets listed twice"))
+tr <- fr$targets_raw
+say("- A target listed twice in one text: %d (averaged into one valence in the analysis)", sum(duplicated(tr[c("id", "target", "other_name")])))
 tbl(tg |> group_by(target) |> summarise(texts = n_distinct(id), share_of_texts_about_ai = n_distinct(id) / nrel,
                                         mean_valence = mean(valence, na.rm = TRUE), .groups = "drop") |> arrange(desc(texts)), "targets_share")
 tbl(oth |> mutate(other_name = tolower(trimws(other_name))) |> count(other_name, sort = TRUE) |> head(25), "other_targets_top25")
@@ -186,6 +189,22 @@ miss <- tibble(
             sum(r$n_targets == 0), sum(r$emotion %in% "none"), sum(is.na(r$arousal))),
   of = c(n, sum(x$valid %in% TRUE), nrel, nrel, nrel, nrel)) |> mutate(share = texts / of)
 tbl(miss, "missing_data")
+
+# 10. The combined design
+say("## 10. The combined design (weights)"); say("")
+say("Focal subreddits' posts and comments are represented by their focal cells; the rest of each category, per period,")
+say("by the category-tier texts from its other subreddits (N_remainder = N_category - N_focal). The weights of each")
+say("category and period should add up to N_category.")
+dz <- fr$design |> arrange(match(category, CATEGORY_ORDER), match(period, PERIOD_ORDER))
+tbl(dz |> select(category, period, N_category, N_focal, N_remainder, remainder_texts = rem_valid, weights_total), "design", digits = 0)
+unrep <- dz |> filter(remainder_unrepresented)
+say("- Remainders with no texts to represent them: %d (%s population texts) %s", nrow(unrep), format(round(sum(unrep$N_remainder)), big.mark = ","),
+    flag(sum(unrep$N_remainder) <= 0.001 * sum(dz$N_category), "remainders with no texts (part of the population unrepresented)"))
+off <- dz |> filter(!remainder_unrepresented, abs(weights_total - pmax(N_category, N_focal)) > 1)
+say("- Weights add up to each category's N: %s", flag(nrow(off) == 0, "weights do not add up to the category's N"))
+say("- Category-tier texts from focal subreddit-kinds (out of the frame): %s", format(sum(x$tier == "category" & !x$in_frame), big.mark = ","))
+say("- Texts in the frame: %s; their weights total %s (population AI texts)", format(sum(x$in_frame), big.mark = ","),
+    format(round(sum(x$w, na.rm = TRUE)), big.mark = ","))
 
 md <- c(md[1:4], "", "## Summary", "", if (length(flags)) paste0("- **FLAG**: ", unique(flags)) else "- Every check passed.", "", md[-(1:4)])
 writeLines(md, file.path(out, "audit.md"))
