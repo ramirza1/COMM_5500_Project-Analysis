@@ -198,6 +198,62 @@ Planned (likely after submission):
    arousal. Time-intensive on the full run; possible before submission on the 150 hand-coded texts and a random
    subsample of the full run.
 
+### Limitations (collected 6 Dec, for the paper)
+
+Gathered from the work so far, each with where its numbers come from. Data limitations are in section 7.
+
+**Measurement: the LLM coding**
+- **Moderate agreement with the hand codes.** The chosen model (claude-haiku-5-5, no reasoning) scored 0.62 in round 2
+  (runs 0.61-0.64; ceiling model 0.69). By dimension: topic micro-F1 about 0.69-0.70, target micro-F1 0.68-0.72,
+  valence in the same band about 0.63-0.65, arousal in the same band about 0.50-0.53, emotion macro-F1 0.45-0.50
+  (`outputs/model_selection/20261206_043348_round2_no_reasoning/metrics_by_run.csv`). Discrete emotions are the least
+  reliable dimension: report them as aggregate shares, not for single texts or small groups.
+- **Agreement is an upper bound.** The codebook was revised to settle disagreements on the same 150 texts later used
+  to choose the model, so agreement on new texts is likely lower. No fresh hold-out set coded with v2.
+- **One hand coder**, who also wrote the codebook: no inter-coder reliability yet.
+- **Coded once.** The full run has one answer per text; model selection showed run-to-run variation (round 2 scores
+  0.61-0.64 across three runs).
+- **Rule breaks kept** (`audit.md`): 186 targets listed twice in a text (averaged), 161 emotion targets not among the
+  text's targets, 41 texts about AI with neither a topic nor a proposed topic, 1 text without a valid answer.
+- **Codebook gaps.** About 5% of texts about AI fit no topic (proposed topics: AI terminology and definitions,
+  accusations of AI-written text, AI hardware, scams). "Other" targets the codebook missed: students, Elon Musk,
+  humanity, Trump/MAGA supporters and conservatives (non-elected political actors), article authors. Subreddit
+  moderation notices were not filtered out.
+- **One emotion per text**, and 42% of texts about AI have none: mixed or weak emotions are not captured.
+- **External benchmarks show convergent, not exact, validity** (`outputs/emotion_benchmarks/20261206_174335/`):
+  - GoEmotions agrees weakly with the hand codes (kappa 0.08, accuracy 0.43) and with the LLM (kappa 0.17 on 2,000
+    texts), while the LLM agrees with the hand codes at kappa 0.47-0.49. The gap reflects different label sets (28
+    mapped to 11, a judgement), training on short comments, and truncation at 512 tokens, as well as quality.
+  - PERT-EmoPair correlates with the LLM (Spearman 0.64 valence, 0.69 arousal; 0.60 for valence toward AI technology)
+    and with the hand codes (0.68 valence, 0.55 arousal). The LLM agrees with the hand codes more closely than
+    PERT-EmoPair does (0.77 valence, 0.65 arousal).
+
+**Sampling and weighting**
+- **Measurement half only.** Texts are split by a hash of their id; the topic models used the other half.
+- **Texts of 20 words or more.** Shorter texts (many link posts) were excluded, while the weights use each cell's N
+  of all AI texts, so estimates describe 20+ word texts weighted as if they stood for their cell.
+- **The keyword filter** outside AI communities: 95% of matched texts were about AI (87% before ChatGPT, 97% in 2026;
+  `audit.md` section 3; about 97% in the 17 Nov hand checks). Recall is not measured on this sample.
+- **Category cells drew keyword matches only, AI communities included**, while the AI communities' N counts every
+  text. AI communities outside the five focal ones are represented by their keyword-matched texts (99% about AI, vs
+  78-93% in the focal AI subreddits taken whole).
+- **No text drawn twice.** Focal subreddits were under-represented in their category cells (Politics: partisan drew
+  44% of its allocation; 91% of its N is r/Conservative and r/democrats). The analysis uses a combined design
+  (focal subreddits by their focal cells, the rest of each category by its category cells; `scripts/full_run_data.R`),
+  which assumes the allocation's focal and category N are counted alike.
+- **Short cells.** 106 of 264 cells drew fewer texts than allocated (7,440 texts short), mostly small cells where every
+  eligible text was taken; a few focal quarter cells drew none (about 15 population texts unrepresented).
+- **"All communities" is mostly AI communities**, which hold about three quarters of AI texts; "outside AI
+  communities" is reported alongside.
+- **Intervals** are design-based (strata of the combined design, no finite-population correction) and leave out
+  classification error.
+
+**Design and practice**
+- **Hosted model.** Texts were sent to a commercial API (Anthropic) under its data-retention terms, a choice made on
+  4 Dec over a local model (decision log).
+- **Validation not yet done:** intrusion tests, a second coder, the r/antiai flair check, the LDA comparison and the
+  keyword-category check (see the validation plan above).
+
 ---
 
 ## 6. Plan for this repository (updated 4 Dec)
