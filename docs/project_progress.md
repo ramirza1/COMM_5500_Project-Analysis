@@ -121,6 +121,10 @@ goes to GitHub.
 | 6 Dec | **Model selection, round 1** (codebook v1; 150 hand-coded texts, 137 about AI; 9 models x 3 runs; score = mean of topic micro-F1, target micro-F1 and emotion macro-F1). Four models reach 0.60: gpt-6.1-sol 0.647, claude-sonnet-5-5 0.621, gemini-3.1-flash-lite 0.608, gpt-6.1-terra 0.602. Cheapest above the threshold: **gemini-3.1-flash-lite**, about $126 for the full run at batch prices (`outputs/model_selection/20261206_021348`). gemini-2.5-flash-lite left out (retired) | The rule set on 5 Dec: the cheapest model with acceptable agreement, the dearest models as a ceiling |
 | 6 Dec | **Round 2** (`06_model_selection_round_2.R`): the same models and texts with codebook v2 against the revised hand codes, **with and without reasoning fields**; the full run is chosen on the no-reasoning variant, the one it sends | The full run leaves out reasoning to save output tokens, so the model must be judged as it will be used. Caveat: the codebook was revised on these 150 texts, so round 2 agreement is optimistic; a fresh hold-out set coded with v2 gives the figure to report |
 | 6 Dec | **Full run** (`07_full_classification.R`): the cap-1,000 allocation (158,348 texts) from the measurement half, coded once by the chosen model through the providers' **batch APIs** (half price), Gemini through its native batch API (the OpenAI-compatible batch endpoint does not take JSON-schema outputs); a 100-text pilot must be 95% valid before the rest is sent | Cost and scale: one pass at batch prices; the pilot catches a malformed request before it costs the whole run |
+| 6 Dec | **Combined sampling design** for the analysis (`full_run_data.R`): focal subreddits by their focal cells, the rest of each category by its category cells; a target listed twice in a text gets its mean valence | Category cells under-drew their focal subreddits (no text drawn twice), so category-level estimates need one frame in which each text has one stratum |
+| 6 Dec | **Series starts** corrected to match `reddit-ai-politicization`: r/antiai from March 2025, r/accelerate from January 2025; earlier texts and focal cells out of the analysis | The communities did not exist as studied before then |
+| 6 Dec | **Results figures revised** after the first full look: colours as the descriptive figures, valence coloured by side of 0, fixed or shared axes, captions saying when intervals are drawn and that codes come from LLM classification; scatterplots zoomed to the data | Readability and consistency across the paper's figures |
+| 7 Dec | **Submission packet** (`submission/`): three runnable R scripts (issue counts, LDA, LLM classification) on sample data with the full runs' outputs, a data-cutting script, and an AI-use log | The course asks for runnable code per analysis, the data or a sample, and full disclosure of AI use |
 
 ---
 
@@ -243,11 +247,6 @@ Gathered from the work so far, each with where its numbers come from. Data limit
   which assumes the allocation's focal and category N are counted alike.
 - **Short cells.** 106 of 264 cells drew fewer texts than allocated (7,440 texts short), mostly small cells where every
   eligible text was taken; a few focal quarter cells drew none (about 15 population texts unrepresented).
-- **Results figures revised (6 Dec, after the first full look).** No gridlines; colours as in the descriptive figures
-  (case studies wine/yellow/blue, topic groups by their matching community colour, navy heatmaps); valence red below 0,
-  blue above, grey where the interval spans 0; fixed axes (arousal 0-50 over time and in the scatterplots, 0-100 by
-  target and topic; valence -1 to 1 or to 0); captions say "95% confidence intervals" only where intervals are drawn,
-  otherwise "point estimates". New: R01b (top 10 topics), R07b-d (top 5 topics over time in each case study).
 - **Series starts.** r/antiai is analysed from March 2025 and r/accelerate from January 2025, when the communities
   began; a few earlier stray items, and the focal cells before those dates, are left out (`config/subreddits.csv`).
 - **"All communities" is mostly AI communities**, which hold about three quarters of AI texts; "outside AI
