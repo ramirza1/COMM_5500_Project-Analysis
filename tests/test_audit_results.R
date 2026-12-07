@@ -21,8 +21,9 @@ check("weights: N / valid answers, summing to N in every stratum; none for inval
       isTRUE(all.equal(wsum$W, wsum$N)) && all(is.na(x$w[!x$valid | !x$in_frame])))
 wc <- x |> filter(!is.na(w)) |> group_by(category, period) |> summarise(W = sum(w), .groups = "drop") |>
   left_join(truth$weights_by_category, by = c("category", "period"), suffix = c("", "_truth"))
-check("combined design: weights per category and period as worked out (AI communities 9,000, Tech 6,000, Work and creative 3,300)",
-      isTRUE(all.equal(wc$W, wc$W_truth)) && all(abs(wc$W[wc$category == "AI communities"] - 9000) < 1e-6) &&
+check("combined design: weights per category and period as worked out (AI communities 9,000, less 300 in a focal cell with nothing drawn; Tech 6,000; Work and creative 3,300)",
+      isTRUE(all.equal(wc$W, wc$W_truth)) &&
+        all(abs(wc$W[wc$category == "AI communities"] - ifelse(wc$period[wc$category == "AI communities"] == "before ChatGPT", 8700, 9000)) < 1e-6) &&
         all(abs(wc$W[wc$category == "Tech"] - 6000) < 1e-6) && all(abs(wc$W[wc$category == "Work and creative"] - 3300) < 1e-6))
 check("combined design: category-tier r/antiai and r/technology texts out of the frame, r/ChatGPT and r/gadgets in",
       all(!x$in_frame[x$tier == "category" & x$subreddit %in% c("antiai", "technology")]) &&
@@ -61,10 +62,10 @@ check("audit runs and writes audit.md", is.null(attr(a, "status")) && length(md)
 check("audit: counts", any(grepl(sprintf("Texts in the run: %s; unique ids: %s ok", format(truth$n, big.mark = ","),
                                          format(truth$n, big.mark = ",")), md, fixed = TRUE)) &&
         any(grepl(sprintf("valid: %s", format(truth$n_valid, big.mark = ",")), md, fixed = TRUE)))
-check("audit: the short cell is reported", any(grepl("Cells short of their allocation (too few eligible texts): 1, 10 texts short", md, fixed = TRUE)))
+check("audit: the short cells are reported", any(grepl("Cells short of their allocation (too few eligible texts): 2, 40 texts short", md, fixed = TRUE)))
 bs <- read_csv(file.path(ad, "by_focal_subreddit.csv"), show_col_types = FALSE)
 check("audit: per subreddit, r/jobs has 1 short cell and 290 of 300 drawn", bs$cells_short[bs$subreddit == "jobs"] == 1 &&
-        bs$drawn[bs$subreddit == "jobs"] == 290 && all(bs$cells_short[bs$subreddit != "jobs"] == 0))
+        bs$drawn[bs$subreddit == "jobs"] == 290 && all(bs$cells_short[!bs$subreddit %in% c("jobs", "accelerate")] == 0))
 rs <- read_csv(file.path(ad, "relevance_by_scope.csv"), show_col_types = FALSE)
 check("audit: relevance higher in keyword-matched communities than whole AI communities (as built: 0.9 vs 0.7)",
       rs$share_about_ai[rs$scope == "keyword-matched communities"] > rs$share_about_ai[rs$scope == "whole AI communities"])
@@ -72,10 +73,13 @@ emo <- read_csv(file.path(ad, "emotions.csv"), show_col_types = FALSE)
 check("audit: emotions and none add up to every text about AI", sum(emo$texts) == truth$n_ai && abs(sum(emo$share) - 1) < 1e-9)
 miss <- read_csv(file.path(ad, "missing_data.csv"), show_col_types = FALSE)
 check("audit: missing data by reason (1 text without a valid answer)", miss$texts[1] == 1)
-check("audit: no false flags on clean fake data", any(grepl("Every check passed", md)))
+fl <- grep("^- \\*\\*FLAG\\*\\*:", md, value = TRUE)
+check("audit: no false flags (the one flag: the fake run's empty focal cell, 0.33% of its population)",
+      length(fl) == 1 && grepl("more than 0.1% of the population unrepresented", fl))
 dz <- read_csv(file.path(ad, "design.csv"), show_col_types = FALSE)
-check("audit: design table, weights add up to each category's N", any(grepl("Weights add up to each category's N: ok", md, fixed = TRUE)) &&
-        all(abs(dz$weights_total[dz$category == "AI communities"] - 9000) < 1))
+check("audit: design table; weights add up to the represented population; the empty focal cell reported, not flagged",
+      any(grepl("Weights add up to the represented population in every category and period: ok", md, fixed = TRUE)) &&
+        abs(sum(dz$N_focal_unrepresented) - 300) < 1e-6 && !any(grepl("weights do not add up", md)))
 check("audit figures", file.exists(file.path(ad, "arousal_distribution.png")) && file.exists(file.path(ad, "valence_distribution.png")))
 
 # 3. The results

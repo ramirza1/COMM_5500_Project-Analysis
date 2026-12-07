@@ -194,14 +194,20 @@ tbl(miss, "missing_data")
 say("## 10. The combined design (weights)"); say("")
 say("Focal subreddits' posts and comments are represented by their focal cells; the rest of each category, per period,")
 say("by the category-tier texts from its other subreddits (N_remainder = N_category - N_focal). The weights of each")
-say("category and period should add up to N_category.")
+say("category and period should add up to N_represented: N_category, less any focal cell or remainder with no valid text.")
 dz <- fr$design |> arrange(match(category, CATEGORY_ORDER), match(period, PERIOD_ORDER))
-tbl(dz |> select(category, period, N_category, N_focal, N_remainder, remainder_texts = rem_valid, weights_total), "design", digits = 0)
+tbl(dz |> select(category, period, N_category, N_focal, N_focal_unrepresented, N_remainder, remainder_texts = rem_valid,
+                 N_represented, weights_total), "design", digits = 0)
 unrep <- dz |> filter(remainder_unrepresented)
-say("- Remainders with no texts to represent them: %d (%s population texts) %s", nrow(unrep), format(round(sum(unrep$N_remainder)), big.mark = ","),
-    flag(sum(unrep$N_remainder) <= 0.001 * sum(dz$N_category), "remainders with no texts (part of the population unrepresented)"))
-off <- dz |> filter(!remainder_unrepresented, abs(weights_total - pmax(N_category, N_focal)) > 1)
-say("- Weights add up to each category's N: %s", flag(nrow(off) == 0, "weights do not add up to the category's N"))
+unrep_total <- sum(unrep$N_remainder) + sum(dz$N_focal_unrepresented)
+say("- Population texts in strata with no valid text (focal cells with nothing drawn, remainders with no texts): %s of %s (%s) %s",
+    format(round(unrep_total), big.mark = ","), format(round(sum(pmax(dz$N_category, dz$N_focal))), big.mark = ","),
+    sprintf("%.3f%%", 100 * unrep_total / sum(pmax(dz$N_category, dz$N_focal))),
+    flag(unrep_total <= 0.001 * sum(pmax(dz$N_category, dz$N_focal)), "more than 0.1% of the population unrepresented"))
+off <- dz |> filter(abs(weights_total - N_represented) > pmax(1, 1e-6 * N_represented))
+say("- Weights add up to the represented population in every category and period: %s",
+    flag(nrow(off) == 0, "weights do not add up to the represented population"))
+if (nrow(off)) tbl(off |> select(category, period, N_category, N_focal, N_focal_unrepresented, N_remainder, N_represented, weights_total), "design_off", digits = 0)
 say("- Category-tier texts from focal subreddit-kinds (out of the frame): %s", format(sum(x$tier == "category" & !x$in_frame), big.mark = ","))
 say("- Texts in the frame: %s; their weights total %s (population AI texts)", format(sum(x$in_frame), big.mark = ","),
     format(round(sum(x$w, na.rm = TRUE)), big.mark = ","))

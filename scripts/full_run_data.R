@@ -43,8 +43,9 @@ full_run_dir <- function(repo, outputs_root, run = NULL) {
 #   texts    one row per text: sample columns, the codes, broad, alloc_kind, focal_member, in_frame, stratum (the
 #            combined design's), N, n_valid, w (NA when the answer is not valid or the text is out of the frame),
 #            text_valence (mean over its targets), valence_ai_technology, valence_ai_companies, quarter
-#   design   per category and period: the category's N, its focal subreddit-kinds' N, the remainder's N, texts
-#            representing the remainder, and the weights' total (= the category's N where the remainder has texts)
+#   design   per category and period: the category's N, its focal subreddit-kinds' N (and the part of it in focal
+#            cells with no valid text), the remainder's N, the texts representing it, N_represented (the population
+#            less unrepresented parts) and the weights' total, which should equal N_represented
 #   targets  one row per text and target (valid answers only), with the text's tier, weight and grouping columns
 #   topics   one row per text and topic (idem)
 #   cells    cells.csv with n_in_run and n_valid
@@ -83,16 +84,17 @@ load_full_run <- function(run_dir, repo) {
     dplyr::left_join(sub_cat, by = "sub")
   shares <- cls |> dplyr::filter(tier == "focal") |> dplyr::count(stratum, period) |>
     dplyr::group_by(stratum) |> dplyr::mutate(p = n / sum(n)) |> dplyr::ungroup() |> dplyr::select(-n)
-  fN <- fcells |> dplyr::select(stratum, category, cell_unit, cell, N) |> dplyr::left_join(shares, by = "stratum") |>
+  fN <- fcells |> dplyr::select(stratum, category, cell_unit, cell, N, n_valid) |> dplyr::left_join(shares, by = "stratum") |>
     dplyr::mutate(period = dplyr::coalesce(period, ifelse(cell_unit == "quarter",
                                                           period_of(paste0(substr(cell, 1, 4), "-", sprintf("%02d", (as.integer(substr(cell, 6, 6)) - 1) * 3 + 2))),
                                                           cell)),
                   p = dplyr::coalesce(p, 1)) |>
-    dplyr::group_by(category, period) |> dplyr::summarise(N_focal = sum(N * p), .groups = "drop")
+    dplyr::group_by(category, period) |>
+    dplyr::summarise(N_focal = sum(N * p), N_focal_unrepresented = sum((N * p)[n_valid == 0]), .groups = "drop")
   design <- cells |> dplyr::filter(tier == "category") |> dplyr::select(category = group, period = cell, N_category = N) |>
     dplyr::full_join(fN, by = c("category", "period")) |>
-    dplyr::mutate(N_focal = dplyr::coalesce(N_focal, 0), N_category = dplyr::coalesce(N_category, N_focal),
-                  N_remainder = pmax(0, N_category - N_focal))
+    dplyr::mutate(N_focal = dplyr::coalesce(N_focal, 0), N_focal_unrepresented = dplyr::coalesce(N_focal_unrepresented, 0),
+                  N_category = dplyr::coalesce(N_category, N_focal), N_remainder = pmax(0, N_category - N_focal))
   if (any(design$N_category < design$N_focal - 0.5))
     warning("Focal N above the category's N in: ", paste(with(design[design$N_category < design$N_focal - 0.5, ],
                                                             paste(category, period)), collapse = "; "), call. = FALSE)
@@ -101,7 +103,9 @@ load_full_run <- function(run_dir, repo) {
                                                                          .groups = "drop")
   design <- design |> dplyr::left_join(rem, by = c("category", "period")) |>
     dplyr::mutate(dplyr::across(c(rem_texts, rem_valid), ~ dplyr::coalesce(.x, 0L)),
-                  remainder_unrepresented = N_remainder > 0 & rem_valid == 0)
+                  remainder_unrepresented = N_remainder > 0 & rem_valid == 0,
+                  # what the weights can add up to: the population, less focal cells and a remainder with no valid text
+                  N_represented = pmax(N_category, N_focal) - N_focal_unrepresented - ifelse(remainder_unrepresented, N_remainder, 0))
   fstrata <- cells |> dplyr::filter(tier == "focal") |> dplyr::select(stratum, N, n_valid)
   cls <- cls |> dplyr::left_join(fstrata, by = "stratum") |>
     dplyr::left_join(dplyr::select(design, category, period, N_remainder, rem_valid),
@@ -112,7 +116,7 @@ load_full_run <- function(run_dir, repo) {
     dplyr::select(-N_remainder, -rem_valid)
   design <- design |> dplyr::left_join(
     cls |> dplyr::filter(!is.na(w)) |> dplyr::group_by(category, period) |> dplyr::summarise(weights_total = sum(w), .groups = "drop"),
-    by = c("category", "period"))
+    by = c("category", "period")) |> dplyr::mutate(weights_total = dplyr::coalesce(weights_total, 0))
 
   tg_raw <- tg
   # A target listed more than once in a text (other than distinct "other" names): one row, the mean valence

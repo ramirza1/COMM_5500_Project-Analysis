@@ -32,6 +32,7 @@ make_fake_full_run <- function(dir, repo, seed = 3) {
       mutate(tier = "focal", subreddit = group, cell_unit = "period", N = ifelse(kind == "comments", 3000, 300), allocation = 30L)) |>
     mutate(wanted = allocation, candidates_measurement_half = allocation * 3L, drawn = allocation)
   cells$drawn[cells$tier == "focal" & cells$group == "jobs" & cells$kind == "posts" & cells$cell == "before ChatGPT"] <- 20L  # a short cell
+  cells$drawn[cells$tier == "focal" & cells$group == "accelerate" & cells$kind == "posts" & cells$cell == "before ChatGPT"] <- 0L  # nothing drawn
   rows <- list(); k <- 0
   for (i in seq_len(nrow(cells))) {
     cl <- cells[i, ]
