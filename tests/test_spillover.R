@@ -53,6 +53,9 @@ check("share: AI communities in the tables, not in the pooled non-political spac
 ch <- read_csv(file.path(od, "changes.csv"), show_col_types = FALSE)
 c1 <- ch |> filter(space == "Tech", measure == "politicized", from == "2024")
 s1 <- sh |> filter(space == "Tech", measure == "politicized", period %in% c("2024", "2026 (Jan-Oct)")) |> arrange(period)
+c5 <- ch |> filter(space == "Tech", measure == "politicized", from == "2025")
+s5 <- sh |> filter(space == "Tech", measure == "politicized", period == "2025")
+check("change 2025 -> 2026 in the table", nrow(c5) == 1 && abs(c5$change - (s1$est[2] - s5$est)) < 1e-9)
 check("change 2024 -> 2026: difference of the shares, se from both periods",
       nrow(c1) == 1 && abs(c1$change - (s1$est[2] - s1$est[1])) < 1e-9 && abs(c1$se - sqrt(sum(s1$se^2))) < 1e-9)
 
