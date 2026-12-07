@@ -193,18 +193,25 @@ ggsave(file.path(out, "S1_politicized_share.png"), p1, width = 9, height = 4.4, 
 d2 <- loc |> filter(n >= MIN_N, measure != LOC_LAB[["ai"]]) |>
   mutate(lo = pmax(lo, 0), hi = pmin(hi, 1),
          xx = px(period, c(`non-political texts about AI (baseline)` = 0, politicized = -0.08, `national politics` = 0.08)[measure]))
-p2 <- ggplot(d2, aes(xx, share_in_non_political, colour = measure, group = measure)) +
+S2_LAB <- c(`national politics` = "About national politics (politicians, parties, elections)",
+            politicized = "On politicized topics (policy, without politicians)",
+            `non-political texts about AI (baseline)` = "Neither: other texts about AI (the baseline)")
+d2 <- d2 |> mutate(kind = factor(S2_LAB[measure], S2_LAB))
+p2 <- ggplot(d2, aes(xx, share_in_non_political, colour = kind, group = kind)) +
   geom_line(linewidth = 0.9) + geom_errorbar(aes(ymin = lo, ymax = hi), width = 0.12, linewidth = 0.4) +
   geom_point(size = 1.6) +
-  scale_colour_manual(values = c(`non-political texts about AI (baseline)` = "#888888", politicized = "#E07B39",
-                                 `national politics` = "#1F4E79"), name = NULL) + x_per +
+  scale_colour_manual(values = setNames(c("#1F4E79", "#E07B39", "#888888"), S2_LAB), name = "Texts about AI:") + x_per +
   scale_y_continuous(labels = pct, limits = c(0, 1), expand = c(0, 0)) +
+  guides(colour = guide_legend(ncol = 1, title.position = "top")) +
   labs(title = "Where political talk about AI happens",
-       subtitle = "Of texts about AI in political and non-political subreddits, the share in non-political ones",
-       x = NULL, y = "Share in non-political subreddits",
-       caption = cap(paste("Above the grey line: political talk about AI is found in non-political subreddits more often than",
-                           "non-political talk about AI is. AI communities left out."), width = 110)) + th
-ggsave(file.path(out, "S2_location.png"), p2, width = 6.4, height = 4.2, dpi = 300, bg = "white")
+       subtitle = paste0("For each kind of text about AI, the % found in non-political subreddits; the rest is in political\n",
+                         "subreddits. Each line is its own 100%."),
+       x = NULL, y = "% of that kind of text in\nnon-political subreddits",
+       caption = cap(paste("Non-political subreddits hold most talk about AI (grey). A line below grey: that kind of talk is",
+                           "concentrated in political subreddits; rising toward grey: it is spreading out of them. AI communities",
+                           "left out."), width = 110)) + th +
+  theme(legend.title = element_text(size = 8, face = "bold"), legend.justification = "left")
+ggsave(file.path(out, "S2_location.png"), p2, width = 6.8, height = 5, dpi = 300, bg = "white")
 
 d3 <- sh |> filter(measure %in% c(paste0("t_", POLITICIZED), "national_politics"), space %in% c(POL, NONPOL_BROAD)) |>
   mutate(topic = factor(measure_label, rev(c("National politics", unname(topic_label[POLITICIZED])))),
