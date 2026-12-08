@@ -68,7 +68,7 @@ exclude training on inputs.
 | 6 Dec | Series starts: r/antiai from March 2025, r/accelerate from January 2025 | Rehan (correcting the config) |
 | 6 Dec | Figures revised (colours, axes, captions, interval notes, LLM source notes) | Rehan's comments; Claude implemented |
 | 7 Dec | This packet: three scripts, sample data with full outputs, replay of saved LLM answers | Rehan's plan; Claude built |
-| 8 Dec | Appendix C (`appendix/appendix_c.Rmd`): every chart and table of the project, read from the saved outputs into one PDF, in Word's Aptos styles | Rehan's specification (`docs/Appendix_C_script_instructions.md`); Claude wrote the R Markdown file and the list of exhibits, including a one-sentence caption for each |
+| 8 Dec | Appendix C (`appendix/appendix_c.Rmd`): every chart and table of the project, read from the saved outputs into one PDF, in Word's Aptos styles | Rehan's specification (`docs/Appendix_C_script_instructions.md`); Claude wrote the R Markdown file and the list of exhibits, including a one-sentence caption for each. Rehan added a Word version (`appendix/appendix_c_word.Rmd`); Claude rewrote the table code of both versions on 8 Dec |
 
 Limitations noted along the way are collected in `docs/project_progress.md`, section 5. For example: agreement with
 the hand codes is an upper bound (the codebook was revised on those texts), and there is only one hand coder.
