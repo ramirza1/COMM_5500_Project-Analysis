@@ -1,7 +1,7 @@
 # make_submission_data.R: builds submission/data/, the data the three submission scripts run on.
 #
 # Run once by Rehan, on the laptop, from the repo folder (it reads the local folders in config/paths.yaml):
-#   Rscript submission/make_submission_data.R
+#   Rscript scripts/make_submission_data.R
 # Options: --config <paths.yaml>, --hand-codes <hand_coding_revised.xlsx>, --lda-run <folder>, --run <full run folder>,
 #          --issue-n <texts per subreddit and kind, default 40>, --lda-n <documents per subreddit x period, default 60>,
 #          --replay-n <texts, default 200>, --seed <default 20261207>; for tests: --out <folder> (default submission/data),
@@ -23,8 +23,10 @@
 #                                                        BERTopic's topic for each
 #               full/                                    the full LDA run (03_lda.R): topics, top 25 words, shares,
 #                                                        overlap with BERTopic, run_info.json
-# data/llm/     prompt.md, schema.json, codebook.csv,    the request and codebook the full run used; model prices
-#               llm_models.csv
+# data/llm/     LLM_Prompt_v2.md, llm_schema_v2.json     prompt and schema with reasoning fields (round 2)
+#               LLM_Prompt_no_reasoning.md,              the request the full run sent (no reasoning fields)
+#               llm_schema_v2_no_reasoning.json
+#               codebook.csv, llm_models.csv             the codebook; model prices
 #               replay_texts.csv, replay_responses.jsonl sample of the full run's texts and the batch API's answers
 #                                                        to them, as downloaded
 #               hand_codes.csv                           the hand-coded texts (round 2 codes)
@@ -40,7 +42,7 @@ suppressPackageStartupMessages({
 args <- commandArgs(trailingOnly = TRUE)
 opt <- function(name, default = NULL) { i <- which(args == paste0("--", name)); if (length(i)) args[i + 1] else default }
 here <- local({ f <- sub("--file=", "", grep("--file=", commandArgs(FALSE), value = TRUE))
-                if (length(f)) dirname(f[1]) else if (file.exists("submission/make_submission_data.R")) "submission" else "." })
+                if (length(f)) dirname(f[1]) else if (file.exists("scripts/make_submission_data.R")) "scripts" else "." })
 repo <- normalizePath(file.path(here, ".."))
 for (f in c("helpers.R", "llm.R", "full_run_data.R")) source(file.path(repo, "scripts", f))
 cfg <- read_yaml(opt("config", file.path(repo, "config", "paths.yaml")))
@@ -136,8 +138,11 @@ file.copy(file.path(run_dir, "run_info.json"), file.path(out, "llm", "run_info.j
 # the request: prompt, schema and codebook of the full run (no reasoning fields, as 07 sent them)
 spec <- load_coding_spec(repo, sub("^.*codebook_(v[0-9]+)\\.csv$", "\\1", fr$info$codebook %||% "config/codebook_v2.csv"),
                          reasoning = isTRUE(fr$info$reasoning))
-file.copy(file.path(repo, spec$prompt_file), file.path(out, "llm", "prompt.md"), overwrite = TRUE)
-file.copy(file.path(repo, spec$schema_file), file.path(out, "llm", "schema.json"), overwrite = TRUE)
+for (r in c(TRUE, FALSE)) {                                         # both variants, named as 03_llm_classification.R reads them
+  sp <- load_coding_spec(repo, "v2", reasoning = r)
+  file.copy(file.path(repo, sp$prompt_file), file.path(out, "llm", if (r) "LLM_Prompt_v2.md" else "LLM_Prompt_no_reasoning.md"), overwrite = TRUE)
+  file.copy(file.path(repo, sp$schema_file), file.path(out, "llm", if (r) "llm_schema_v2.json" else "llm_schema_v2_no_reasoning.json"), overwrite = TRUE)
+}
 file.copy(file.path(repo, spec$codebook_file), file.path(out, "llm", "codebook.csv"), overwrite = TRUE)
 file.copy(opt("models", file.path(repo, "config", "llm_models.csv")), file.path(out, "llm", "llm_models.csv"), overwrite = TRUE)
 
