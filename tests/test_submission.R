@@ -3,13 +3,13 @@
 # 1. Fake inputs in the project's own formats, made by the project's own scripts where it can: keyword counts
 #    (scripts/01_issue_counts.R), an LDA run (scripts/03_lda.R --quick), a full LLM run (tests/fake_full_run.R, with the
 #    batch API's answers written from its codes), round 2 model selection with mock models (scripts/05_model_selection.R).
-# 2. submission/make_submission_data.R cuts the packet's data from them.
+# 2. scripts/make_submission_data.R cuts the packet's data from them.
 # 3. Each packet script runs as-is in a fresh R session, from a copy of the submission folder, and gives the project
 #    scripts' results: keyword flags as the full run's, replayed answers as the full run's codes, model scores as 05's,
 #    and every results table as 09_results.R's.
 
 suppressPackageStartupMessages({ library(arrow); library(readr); library(dplyr); library(jsonlite); library(openxlsx) })
-repo <- normalizePath(if (file.exists("submission/make_submission_data.R")) "." else "..")
+repo <- normalizePath(if (file.exists("scripts/make_submission_data.R")) "." else "..")
 fails <- 0
 check <- function(label, ok) { cat(if (isTRUE(ok)) "ok  " else "FAIL", label, "\n"); if (!isTRUE(ok)) fails <<- fails + 1 }
 tmp <- Sys.getenv("SUBMISSION_TEST_DIR", file.path(tempdir(), "submission_test"))
@@ -113,12 +113,12 @@ for (v in c("reasoning", "no_reasoning")) {
 # --------------------------------------------------------------------------- 2. the packet's data
 
 dat <- file.path(tmp, "submission", "data")
-out <- rscript(file.path(repo, "submission", "make_submission_data.R"),
+out <- rscript(file.path(repo, "scripts", "make_submission_data.R"),
                c("--config", cfg, "--out", dat, "--hand-codes", hc, "--lda-run", lda_run, "--models", mcsv, "--issue-n", "30",
                  "--lda-n", "100", "--replay-n", "60"))
 check("make_submission_data.R: every data file", all(file.exists(file.path(dat, c(
   "issues/texts_sample.csv", "issues/issue_monthly.csv", "issues/issues.csv", "lda/docs_sample.csv", "lda/full/topics.csv",
-  "lda/full/run_info.json", "llm/prompt.md", "llm/schema.json", "llm/replay_texts.csv", "llm/replay_responses.jsonl",
+  "lda/full/run_info.json", "llm/LLM_Prompt_no_reasoning.md", "llm/llm_schema_v2_no_reasoning.json", "llm/LLM_Prompt_v2.md", "llm/replay_texts.csv", "llm/replay_responses.jsonl",
   "llm/hand_codes.csv", "llm/texts.csv", "llm/targets.csv", "llm/design.csv", "llm/settings.json")))))
 check("no Reddit text in the full outputs (texts.csv, targets.csv)",
       !"text" %in% names(read_csv(file.path(dat, "llm", "texts.csv"), show_col_types = FALSE, n_max = 5)))
@@ -138,13 +138,13 @@ check("01: the paper's figures F7a-F8a", all(file.exists(file.path(pk, "outputs"
   "F7a_issues_top15", "F7a_issues_top15_by_subreddit", "F7b_issues_by_type", "F7c_issues_four_groups", "F7d_issues_heatmap_by_type",
   "F8a_issue_content_by_type"), ".png")))))
 
-o2 <- rscript("02_lda.R", "--quick", wd = pk)
+o2 <- rscript("02_lda.R", wd = pk)
 check("02: sample model and the paper's model charted", all(file.exists(file.path(pk, "outputs", "lda", c(
   "sample_model/topics.csv", "sample_model/topic_map.png", "sample_model/compare_bertopic.png", "full_model/topic_map.png",
   "full_model/shares_period.png", "full_model/compare_bertopic.png")))))
 sa <- fromJSON(file.path(pk, "outputs", "lda", "sample_model", "run_info.json"))
-check(sprintf("02: four clear themes recovered on the sample (ARI with the fake BERTopic topics %.2f)", sa$agreement_with_bertopic$ari),
-      sa$agreement_with_bertopic$ari > 0.6)
+check(sprintf("02: k = 15 as the paper's model, agreement with BERTopic reported (ARI %.2f on the fake 4-theme data)", sa$agreement_with_bertopic$ari),
+      sa$settings$k == 15 && sa$agreement_with_bertopic$ari > 0.3)
 
 o3 <- rscript("03_llm_classification.R", wd = pk)
 lo <- file.path(pk, "outputs", "llm")
@@ -154,10 +154,8 @@ rq <- fromJSON(file.path(lo, "1_request_example.json"), simplifyVector = FALSE)
 check("03: the request is the full run's (prompt cached, json_schema output, the text as JSON)",
       startsWith(rq$params$system[[1]]$text, "You are coding Reddit posts") && rq$params$output_config$format$type == "json_schema" &&
         !is.null(fromJSON(rq$params$messages[[1]]$content)$text))
-pr <- readLines(file.path(pk, "03_llm_classification.R"))
-i0 <- grep("prompt begins$", pr); i1 <- grep("prompt ends$", pr)
-check("03: the prompt in the script's comments is the prompt sent, verbatim",
-      identical(sub("^# ?", "", pr[(i0 + 1):(i1 - 1)]), sub("\\s+$", "", readLines(file.path(repo, "docs", "LLM_Prompt_v2_no_reasoning.md")))))
+check("03: the prompt sent is the full run's (docs/LLM_Prompt_v2_no_reasoning.md), verbatim",
+      identical(rq$params$system[[1]]$text, paste(readLines(file.path(repo, "docs", "LLM_Prompt_v2_no_reasoning.md"), encoding = "UTF-8"), collapse = "\n")))
 for (v in names(ms)) {
   sv <- read_csv(file.path(lo, "model_selection", sprintf("3_selection_%s.csv", v)), show_col_types = FALSE)
   j <- inner_join(sv, ms[[v]], by = "model", suffix = c("", "_05"))
@@ -165,14 +163,15 @@ for (v in names(ms)) {
         nrow(j) == 3 && isTRUE(all.equal(j$score, j$score_05)) && isTRUE(all.equal(j$projected_full_run_batch, j$projected_full_run_batch_05)) &&
           identical(j$chosen, j$chosen_05))
 }
-check("03: weights add up to the population", any(grepl("weights add up to the population in every category and period: yes", o3, fixed = TRUE)))
+wc <- read_csv(file.path(lo, "tables", "sampling_weight_check.csv"), show_col_types = FALSE)
+check("03: weights add up to the population in every category and period", nrow(wc) > 0 && all(wc$weights_correct))
 rscript(file.path(repo, "scripts", "09_results.R"), c("--config", cfg))
 t09 <- list.files(file.path(outr, "tables"), "\\.csv$"); tpk <- list.files(file.path(lo, "tables"), "\\.csv$")
 same <- vapply(t09, function(f) {
   a <- read_csv(file.path(outr, "tables", f), show_col_types = FALSE); b <- read_csv(file.path(lo, "tables", f), show_col_types = FALSE)
   isTRUE(all.equal(as.data.frame(a), as.data.frame(b), tolerance = 1e-9))
 }, TRUE)
-check(sprintf("03: every results table (%d) = 09_results.R's", length(t09)), setequal(t09, tpk) && all(same))
+check(sprintf("03: every results table of 09_results.R (%d) made, and the same", length(t09)), all(t09 %in% tpk) && all(same))
 if (!all(same)) cat("   differ:", names(same)[!same], "\n")
 check("03: every results figure (R01-R24)", setequal(list.files(file.path(outr, "figures"), "^R.*png$"), list.files(file.path(lo, "figures"), "png$")))
 
