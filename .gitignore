@@ -50,3 +50,5 @@ appendix/_exhibits/
 appendix/*.tex
 appendix/*.log
 appendix/exhibits_missing.csv
+appendix/_exhibits_word/
+appendix/exhibits_missing_word.csv
