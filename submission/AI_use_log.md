@@ -76,8 +76,7 @@ the hand codes is an upper bound (the codebook was revised on those texts), and 
 
 - **Prompts used to write code:** in the chat exports submitted with the paper.
 - **Prompts sent through an API:**
-  - the classification prompt is reproduced verbatim in the comments of `03_llm_classification.R` (section 1), and
-    is also in `data/llm/prompt.md`;
+  - the classification prompt is in `docs/LLM_Prompt_v2_no_reasoning.md`;
   - the round 2 prompts (with and without reasoning fields) are `docs/LLM_Prompt_v2.md` and
     `docs/LLM_Prompt_v2_no_reasoning.md` in the project repo;
   - round 1 used `docs/LLM_Prompt_v1.md`.
