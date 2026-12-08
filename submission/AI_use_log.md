@@ -10,7 +10,7 @@ outputs are in the chat exports submitted with this packet.
 | Tool | Used for | Where it shows |
 |---|---|---|
 | **Claude, chat assistant** (claude.ai and Claude Code; mainly the chat this log accompanies, plus the earlier chats listed in `docs/project_progress.md` section 8) | Writing and revising code; drafting project documentation (progress doc, READMEs, this log); debugging from console output and figures Rehan pasted | Chat exports; commits authored "Claude" and pull requests #1-26 in the project repo |
-| **claude-haiku-5-5 through Anthropic's batch API** | Classification: each of 150,908 sampled texts coded for topics, targets and valence, emotion, arousal and two flags, with the codebook prompt | `03_llm_classification.R`, which has the prompt verbatim in its comments; `data/llm/` |
+| **claude-haiku-5-5 through Anthropic's batch API** | Classification: each of 150,908 sampled texts coded for topics, targets and valence, emotion, arousal and two flags, with the codebook prompt | `03_llm_classification.R`, which loads the prompt from `data/llm/` (its header names the files); `data/llm/` |
 | **Candidate models for model selection** (OpenAI gpt-6-luna, gpt-5.6-luna, gpt-5.4-mini, gpt-6.1-terra, gpt-6.1-sol; Anthropic claude-haiku-5-5, claude-sonnet-5-5; Google gemini-3.1-flash-lite, gemini-3.5-flash-lite) | Each coded the 150 hand-coded texts three times, to choose the classifier | `03_llm_classification.R` section 3; `data/llm/round2/` |
 | **GoEmotions and PERT-EmoPair** (pretrained models, run locally) | External benchmarks for the emotion, valence and arousal codes (project repo, `10_emotion_benchmarks.py`; not in this packet) | Project repo |
 
@@ -76,8 +76,9 @@ the hand codes is an upper bound (the codebook was revised on those texts), and 
 
 - **Prompts used to write code:** in the chat exports submitted with the paper.
 - **Prompts sent through an API:**
-  - the classification prompt is reproduced verbatim in the comments of `03_llm_classification.R` (section 1), and
-    is also in `data/llm/prompt.md`;
+  - the classification prompts are not repeated in the script's comments (about 400 lines each). `03_llm_classification.R`
+    reads them from `data/llm/` (`LLM_Prompt_v2.md` with reasoning fields, `LLM_Prompt_no_reasoning.md` without, the
+    version the full run sent), and its header lists them;
   - the round 2 prompts (with and without reasoning fields) are `docs/LLM_Prompt_v2.md` and
     `docs/LLM_Prompt_v2_no_reasoning.md` in the project repo;
   - round 1 used `docs/LLM_Prompt_v1.md`.
