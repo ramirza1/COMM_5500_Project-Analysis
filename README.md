@@ -22,6 +22,9 @@ copied (with a provenance note at the top) or rewritten is decided per script.
 **Submission packet:** [`submission/`](submission/README.md) has the three analyses as runnable R scripts (issue counts,
 LDA, LLM classification), with sample data (made by `scripts/make_submission_data.R`, not in Git) and an AI-use log.
 
+**Appendix C:** `appendix/appendix_c.Rmd` knits every chart and table already saved in `outputs/` into one PDF (no
+analysis rerun). Exhibits, order and captions are listed in `appendix/exhibits.csv`. It needs xelatex and the Aptos fonts.
+
 **No Reddit data is stored in Git.** Data lives on the external drive and in local working folders,
 set in `config/paths.yaml`.
 

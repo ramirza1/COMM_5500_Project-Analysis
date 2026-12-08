@@ -44,3 +44,9 @@ API_Keys.txt
 
 # Submission packet: outputs are made by running the scripts (the data folder is ignored above)
 submission/outputs/
+
+# Appendix C knit by-products (exhibits copied for LaTeX, intermediate files, the list of exhibits not found)
+appendix/_exhibits/
+appendix/*.tex
+appendix/*.log
+appendix/exhibits_missing.csv
