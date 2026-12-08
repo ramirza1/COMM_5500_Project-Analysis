@@ -1,0 +1,148 @@
+---
+title: 'Appendix C: Project charts and tables'
+output:
+  word_document:
+    reference_docx: appendix_template.docx
+    number_sections: false
+    toc: true
+    toc_depth: 2
+---
+
+```{r setup, include=FALSE}
+# Word-only counterpart to appendix_c.Rmd. Uses the same exhibit manifest and outputs.
+# Place this file and appendix_template.docx in the appendix folder.
+# rmarkdown::render("appendix/appendix_c_word.Rmd")
+knitr::opts_chunk$set(echo = FALSE, message = FALSE, warning = FALSE)
+suppressPackageStartupMessages({ library(dplyr); library(readr) })
+# Needs: install.packages(c("rmarkdown", "knitr", "readr", "dplyr", "yaml", "flextable"))
+
+repo <- normalizePath(file.path(dirname(knitr::current_input(dir = TRUE)), ".."))
+paths <- file.path(repo, "config", "paths.yaml")
+cfg <- if (file.exists(paths)) yaml::read_yaml(paths) else list()
+outputs_root <- if (!is.null(cfg$outputs_root)) cfg$outputs_root else file.path(repo, "outputs")
+if (!dir.exists(outputs_root)) stop("Outputs folder not found: ", outputs_root, call. = FALSE)
+
+# Separate staging folder so the PDF script's staged figures are not affected.
+stage <- file.path(dirname(knitr::current_input(dir = TRUE)), "_exhibits_word")
+if (dir.exists(stage)) unlink(stage, recursive = TRUE)
+dir.create(stage)
+
+ex <- read_csv(file.path(repo, "appendix", "exhibits.csv"),
+               col_types = cols(.default = "c"), na = c(""))
+find_file <- function(patterns) {
+  if (is.na(patterns)) return(NA_character_)
+  for (p in strsplit(patterns, "|", fixed = TRUE)[[1]]) {
+    hits <- Sys.glob(file.path(outputs_root, trimws(p)))
+    if (length(hits)) return(hits[which.max(file.mtime(hits))])
+  }
+  NA_character_
+}
+ex$file <- vapply(ex$path, find_file, "")
+write_csv(ex |> filter(is.na(file)) |> select(section, subsection, kind, path),
+          file.path(repo, "appendix", "exhibits_missing_word.csv"))
+if (any(is.na(ex$file))) message(sum(is.na(ex$file)), " exhibit(s) not found: see appendix/exhibits_missing_word.csv")
+ex <- ex |> filter(!is.na(file))
+
+# Escape Markdown punctuation in captions and table cells.
+md <- function(s) {
+  s <- gsub("[\r\n]+", " ", as.character(s))
+  s <- gsub("\\\\", "\\\\\\\\", s, fixed = TRUE)
+  for (ch in c("*", "_", "`", "[", "]", "<", ">", "|", "$", "~", "&"))
+    s <- gsub(ch, paste0("\\", ch), s, fixed = TRUE)
+  s
+}
+# Independent counters for figures and tables.
+fig_n <- 0L; tab_n <- 0L
+caption_ex <- function(label, caption) {
+  cat('\n\n::: {custom-style="Exhibit Caption"}\n',
+      label, ". ", md(ifelse(is.na(caption), "", caption)),
+      '\n:::\n\n', sep = "")
+}
+figure <- function(file, caption, i) {
+  dest <- file.path(stage, sprintf("fig%03d.png", i))
+  if (!file.copy(file, dest, overwrite = TRUE)) stop("Could not copy: ", file)
+  fig_n <<- fig_n + 1L
+  caption_ex(paste0("Figure C", fig_n), caption)
+  # Scale to fit within the 6.5-inch text width and a 6.48-inch height.
+  # Read PNG dimensions from the IHDR header without additional packages.
+  con <- file(dest, "rb")
+  on.exit(close(con))
+  seek(con, 16L)
+  dims <- readBin(con, integer(), n = 2L, size = 4L, endian = "big")
+  width <- if (length(dims) == 2L && all(dims > 0)) min(6.5, 6.48 * dims[1] / dims[2]) else 6.5
+  cat(sprintf('![](_exhibits_word/%s){width=%.3fin}\n\n', basename(dest), width))
+}
+# Tables: the columns exhibits.csv names, as "column=Heading" (in that order), formatted for reading; columns with
+# nothing in them are dropped (e.g. topic labels not yet written)
+fmt <- function(v, name) {
+  if (is.logical(v)) return(ifelse(is.na(v), "", ifelse(v, "yes", "no")))
+  if (!is.numeric(v)) return(ifelse(is.na(v), "", as.character(v)))
+  if (grepl("($)", name, fixed = TRUE))                                      # costs: whole dollars
+    return(ifelse(is.na(v), "", paste0("$", format(round(v), big.mark = ",", trim = TRUE, scientific = FALSE))))
+  if (all(is.na(v) | v == round(v))) return(ifelse(is.na(v), "", format(v, big.mark = ",", trim = TRUE, scientific = FALSE)))
+  ifelse(is.na(v), "", formatC(v, format = "f", digits = 3))
+}
+prep_table <- function(file, columns, max_rows) {
+  d <- read_csv(file, show_col_types = FALSE, guess_max = 10000)
+  if (!is.na(columns)) {
+    spec <- strsplit(strsplit(columns, ";", fixed = TRUE)[[1]], "=", fixed = TRUE)
+    keep <- vapply(spec, `[`, "", 1)
+    head_ <- vapply(spec, function(s) if (length(s) > 1) s[2] else gsub("_", " ", s[1]), "")
+    if (any(!keep %in% names(d))) message("  ", basename(file), ": no column ", paste(setdiff(keep, names(d)), collapse = ", "))
+    d <- d[keep[keep %in% names(d)]]; names(d) <- head_[keep %in% names(d)]
+  } else names(d) <- sub("^(.)", "\\U\\1", gsub("_", " ", names(d)), perl = TRUE)
+  if (!is.na(max_rows)) d <- head(d, as.integer(max_rows))
+  d <- d[vapply(d, function(v) !all(is.na(v) | as.character(v) == ""), TRUE)]
+  if (ncol(d) == 0L) stop("No columns to show in: ", file)
+  as.data.frame(Map(fmt, d, names(d)), check.names = FALSE)
+}
+# Column widths from their content (headings wrap at spaces; long text capped). Too wide for the page: the text
+# columns give up width first, so numbers and short labels stay on one line
+col_widths <- function(d, total, per_char, pad = 0) {
+  need <- vapply(names(d), function(n) max(max(nchar(strsplit(n, " ")[[1]])) + 1, 0.6 * nchar(n), nchar(d[[n]]), 4), 0)
+  w <- pmin(need, 45) * per_char + pad                              # pad: the cell's left and right padding
+  flex <- need > 14
+  over <- sum(w) - total
+  if (over > 0 && any(flex)) w[flex] <- pmax(w[flex] - over * w[flex] / sum(w[flex]), 10 * per_char + pad)
+  if (sum(w) > total) w <- w * total / sum(w)
+  unname(w)
+}
+# Word tables through flextable: real Word tables, fitted to the 6.5in text width, header rows repeated on each page
+table_ex <- function(file, caption, columns, max_rows, i) {
+  d <- prep_table(file, columns, max_rows)
+  tab_n <<- tab_n + 1L
+  caption_ex(paste0("Table C", tab_n), caption)
+  ft <- flextable::flextable(d) |>
+    flextable::theme_booktabs() |>
+    flextable::font(fontname = "Aptos", part = "all") |>
+    flextable::fontsize(size = 9, part = "all") |>
+    flextable::bold(part = "header") |>
+    flextable::align(align = "left", part = "all") |>
+    flextable::valign(valign = "top", part = "all") |>
+    flextable::padding(padding.top = 1, padding.bottom = 1, padding.left = 3, padding.right = 3, part = "all") |>
+    flextable::width(width = col_widths(d, total = 6.5, per_char = 0.08, pad = 0.1)) |>
+    flextable::set_table_properties(layout = "fixed")
+  flextable::flextable_to_rmd(ft)
+  cat("\n\n")
+}
+```
+
+```{r exhibits, results='asis'}
+sec <- ""; sub <- ""; grp <- ""
+for (i in seq_len(nrow(ex))) {
+  r <- ex[i, ]
+  if (!identical(r$section, sec)) {
+    cat("\n# ", r$section, "\n\n", sep = "")
+    sec <- r$section; sub <- ""; grp <- ""
+  }
+  if (!is.na(r$subsection) && !identical(r$subsection, sub)) {
+    cat("\n## ", r$subsection, "\n\n", sep = "")
+    sub <- r$subsection; grp <- ""
+  }
+  if (!is.na(r$group) && !identical(r$group, grp)) {
+    cat("\n### ", r$group, "\n\n", sep = "")
+    grp <- r$group
+  }
+  if (r$kind == "figure") figure(r$file, r$caption, i) else table_ex(r$file, r$caption, r$columns, r$max_rows, i)
+}
+```

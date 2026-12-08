@@ -1,48 +1,54 @@
 ---
 output:
+  html_document:
+    toc: false
+    df_print: paged
   pdf_document:
     latex_engine: xelatex
     number_sections: true
     toc: false
     keep_tex: false
-title-meta: "Appendix C: Project charts and tables"
-geometry: "letterpaper, margin=1in"
+  word_document:
+    toc: false
+title-meta: 'Appendix C: Project charts and tables'
+geometry: letterpaper, margin=1in
 fontsize: 12pt
 header-includes:
-  - \usepackage{fontspec}
-  - \usepackage{float}
-  - \usepackage{booktabs}
-  - \usepackage{longtable}
-  - \usepackage{array}
-  - \usepackage{caption}
-  - \usepackage{titlesec}
-  - \usepackage{setspace}
-  - \usepackage{xcolor}
-  - \usepackage{ragged2e}
-  - \setmainfont{Aptos}
-  - \newfontfamily\displayfont{Aptos Display}
-  - \definecolor{headblue}{HTML}{0F4761}
-  - \definecolor{capblue}{HTML}{0E2841}
-  - \setcounter{secnumdepth}{2}
-  - \setcounter{tocdepth}{2}
-  - \renewcommand{\thesection}{C.\arabic{section}}
-  - \renewcommand{\thesubsection}{\thesection.\arabic{subsection}}
-  - \titleformat{\section}{\displayfont\fontsize{16}{19}\selectfont\color{headblue}}{\thesection}{0.6em}{}
-  - \titleformat{\subsection}{\fontsize{14}{17}\selectfont\color{headblue}}{\thesubsection}{0.6em}{}
-  - \titleformat{\subsubsection}{\fontsize{12}{15}\selectfont\itshape\color{headblue}}{}{0em}{}
-  - \titlespacing*{\section}{0pt}{8pt}{4pt}
-  - \titlespacing*{\subsection}{0pt}{8pt}{4pt}
-  - \titlespacing*{\subsubsection}{0pt}{4pt}{2pt}
-  - \newcommand{\sectionbreak}{\clearpage}
-  - \renewcommand{\thefigure}{C\arabic{figure}}
-  - \renewcommand{\thetable}{C\arabic{table}}
-  - \DeclareCaptionFont{capfont}{\fontsize{9}{11}\selectfont\itshape\color{capblue}}
-  - \captionsetup{font=capfont, labelfont=capfont, labelsep=period, justification=raggedright, singlelinecheck=false, position=top, skip=4pt}
-  - \captionsetup[table]{position=top}
-  - \setstretch{1.16}
-  - \setlength{\parindent}{0pt}
-  - \setlength{\parskip}{0pt plus 1pt}
-  - \AtBeginDocument{\RaggedRight\setlength{\parskip}{8pt}\pagestyle{plain}}
+- \usepackage{fontspec}
+- \usepackage{float}
+- \usepackage{booktabs}
+- \usepackage{longtable}
+- \usepackage{array}
+- \usepackage{caption}
+- \usepackage{titlesec}
+- \usepackage{setspace}
+- \usepackage{xcolor}
+- \usepackage{ragged2e}
+- \setmainfont{Aptos}
+- \newfontfamily\displayfont{AptosDisplay}
+- \definecolor{headblue}{HTML}{0F4761}
+- \definecolor{capblue}{HTML}{0E2841}
+- \setcounter{secnumdepth}{2}
+- \setcounter{tocdepth}{2}
+- \renewcommand{\thesection}{C.\arabic{section}}
+- \renewcommand{\thesubsection}{\thesection.\arabic{subsection}}
+- \titleformat{\section}{\displayfont\fontsize{16}{19}\selectfont\color{headblue}}{\thesection}{0.6em}{}
+- \titleformat{\subsection}{\fontsize{14}{17}\selectfont\color{headblue}}{\thesubsection}{0.6em}{}
+- \titleformat{\subsubsection}{\fontsize{12}{15}\selectfont\itshape\color{headblue}}{}{0em}{}
+- \titlespacing*{\section}{0pt}{8pt}{4pt}
+- \titlespacing*{\subsection}{0pt}{8pt}{4pt}
+- \titlespacing*{\subsubsection}{0pt}{4pt}{2pt}
+- \newcommand{\sectionbreak}{\clearpage}
+- \renewcommand{\thefigure}{C\arabic{figure}}
+- \renewcommand{\thetable}{C\arabic{table}}
+- \DeclareCaptionFont{capfont}{\fontsize{9}{11}\selectfont\itshape\color{capblue}}
+- \captionsetup{font=capfont, labelfont=capfont, labelsep=period, justification=raggedright,
+  singlelinecheck=false, position=top, skip=4pt}
+- \captionsetup[table]{position=top}
+- \setstretch{1.16}
+- \setlength{\parindent}{0pt}
+- \setlength{\parskip}{0pt plus 1pt}
+- \AtBeginDocument{\RaggedRight\setlength{\parskip}{8pt}\pagestyle{plain}}
 ---
 
 ```{r setup, include = FALSE}
@@ -60,8 +66,9 @@ knitr::opts_chunk$set(echo = FALSE, message = FALSE, warning = FALSE)
 suppressPackageStartupMessages({ library(dplyr); library(readr); library(kableExtra) })
 
 # Fonts: stop rather than substitute (the instructions ask for Aptos only)
-fams <- unique(systemfonts::system_fonts()$family)
-missing_fonts <- setdiff(c("Aptos", "Aptos Display"), fams)
+fonts <- systemfonts::system_fonts()
+fams <- unique(c(fonts$family, fonts$name))
+missing_fonts <- setdiff(c("Aptos", "AptosDisplay"), fams)
 if (length(missing_fonts))
   stop("Font(s) not installed: ", paste(missing_fonts, collapse = ", "),
        ". Install Aptos (all styles, including Aptos Display) in Windows, then knit again. Office's cloud copy of ",
@@ -104,23 +111,50 @@ figure <- function(file, caption, i) {
       "\\includegraphics[width=\\linewidth,height=0.72\\textheight,keepaspectratio]{_exhibits/", basename(dest), "}\n",
       "\\end{figure}\n\n", sep = "")
 }
-fmt <- function(v) {                                              # numbers: integers with commas, others to 3 decimals
+# Tables: the columns exhibits.csv names, as "column=Heading" (in that order), formatted for reading; columns with
+# nothing in them are dropped (e.g. topic labels not yet written)
+fmt <- function(v, name) {
+  if (is.logical(v)) return(ifelse(is.na(v), "", ifelse(v, "yes", "no")))
   if (!is.numeric(v)) return(ifelse(is.na(v), "", as.character(v)))
+  if (grepl("($)", name, fixed = TRUE))                                      # costs: whole dollars
+    return(ifelse(is.na(v), "", paste0("$", format(round(v), big.mark = ",", trim = TRUE, scientific = FALSE))))
   if (all(is.na(v) | v == round(v))) return(ifelse(is.na(v), "", format(v, big.mark = ",", trim = TRUE, scientific = FALSE)))
   ifelse(is.na(v), "", formatC(v, format = "f", digits = 3))
 }
-table_ex <- function(file, caption, columns, max_rows, i) {
+prep_table <- function(file, columns, max_rows) {
   d <- read_csv(file, show_col_types = FALSE, guess_max = 10000)
-  if (!is.na(columns)) d <- d[intersect(strsplit(columns, ";")[[1]], names(d))]
+  if (!is.na(columns)) {
+    spec <- strsplit(strsplit(columns, ";", fixed = TRUE)[[1]], "=", fixed = TRUE)
+    keep <- vapply(spec, `[`, "", 1)
+    head_ <- vapply(spec, function(s) if (length(s) > 1) s[2] else gsub("_", " ", s[1]), "")
+    if (any(!keep %in% names(d))) message("  ", basename(file), ": no column ", paste(setdiff(keep, names(d)), collapse = ", "))
+    d <- d[keep[keep %in% names(d)]]; names(d) <- head_[keep %in% names(d)]
+  } else names(d) <- sub("^(.)", "\\U\\1", gsub("_", " ", names(d)), perl = TRUE)
   if (!is.na(max_rows)) d <- head(d, as.integer(max_rows))
-  d <- as.data.frame(lapply(d, fmt), check.names = FALSE)
-  names(d) <- gsub("_", " ", names(d))
-  long_cols <- which(vapply(d, function(v) max(nchar(v), 0) > 35, TRUE))
-  k <- kbl(d, format = "latex", booktabs = TRUE, longtable = TRUE, caption = tex(caption), label = sprintf("ex%03d", i), linesep = "", align = "l") |>
+  d <- d[vapply(d, function(v) !all(is.na(v) | as.character(v) == ""), TRUE)]
+  if (ncol(d) == 0L) stop("No columns to show in: ", file)
+  as.data.frame(Map(fmt, d, names(d)), check.names = FALSE)
+}
+# Column widths from their content (headings wrap at spaces; long text capped). Too wide for the page: the text
+# columns give up width first, so numbers and short labels stay on one line
+col_widths <- function(d, total, per_char, pad = 0) {
+  need <- vapply(names(d), function(n) max(max(nchar(strsplit(n, " ")[[1]])) + 1, 0.6 * nchar(n), nchar(d[[n]]), 4), 0)
+  w <- pmin(need, 45) * per_char + pad                              # pad: the cell's left and right padding
+  flex <- need > 14
+  over <- sum(w) - total
+  if (over > 0 && any(flex)) w[flex] <- pmax(w[flex] - over * w[flex] / sum(w[flex]), 10 * per_char + pad)
+  if (sum(w) > total) w <- w * total / sum(w)
+  unname(w)
+}
+table_ex <- function(file, caption, columns, max_rows, i) {
+  d <- prep_table(file, columns, max_rows)
+  w <- col_widths(d, total = 16.5 - 0.45 * ncol(d), per_char = 0.17)     # cm: the 6.5in text width less column padding
+  k <- kbl(d, format = "latex", booktabs = TRUE, longtable = TRUE, caption = tex(caption), label = sprintf("ex%03d", i),
+           linesep = "", align = "l") |>
     kable_styling(latex_options = "repeat_header", font_size = 8, position = "left",
                   repeat_header_text = "\\textit{(continued)}") |>
     row_spec(0, bold = TRUE)
-  for (j in long_cols) k <- column_spec(k, j, width = if (ncol(d) <= 4) "9cm" else "5cm")
+  for (j in seq_along(w)) k <- column_spec(k, j, width = sprintf("%.2fcm", w[j]))
   cat(k, "\n\n")
 }
 ```
