@@ -1,13 +1,13 @@
 ---
 output:
-  html_document:
-    toc: false
-    df_print: paged
   pdf_document:
     latex_engine: xelatex
     number_sections: true
     toc: false
     keep_tex: false
+  html_document:
+    toc: false
+    df_print: paged
   word_document:
     toc: false
 title-meta: 'Appendix C: Project charts and tables'
